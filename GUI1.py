@@ -107,10 +107,23 @@ class PyPlotModel:
 
     def _fetchData(self, path, y_name): # how to handle the raise here without ruining the rest
         df = pd.read_csv(path, sep='\t', comment='#')
-        return {
-            'x_data': pd.to_datetime(df['ShotTime']).astype('int64') / 1e9,
-            'y_data': {'name': y_name, 'data': df[y_name]}
-        }
+        # X, Y and Z values are saved in .txt wrongly.
+        if y_name in ["X", "Y", "Z"]:
+            swapped_name = {
+                "X": "Z",
+                "Y": "X",
+                "Z": "Y"
+            }[y_name]
+            
+            return {
+                'x_data': pd.to_datetime(df['ShotTime']).dt.tz_localize('Europe/Berlin').astype('int64') / 1e9,
+                'y_data': {'name': y_name, 'data': df[swapped_name]}
+            }
+        else:
+            return {
+                'x_data': pd.to_datetime(df['ShotTime']).dt.tz_localize('Europe/Berlin').astype('int64') / 1e9,
+                'y_data': {'name': y_name, 'data': df[y_name]}
+            }
     
     def loadData(self, selected_item):
         self.current_dir_idx = 0
@@ -140,8 +153,7 @@ class PyPlotModel:
 
             self.data_dict['x_data'] = pd.concat([older_x, current_x], ignore_index=True)
             self.data_dict['y_data']['data'] = pd.concat([older_y, current_y], ignore_index=True)
-        
-
+    #test comment.
     def refreshData(self, selected_item):
         new_data = self._fetchData(
             self._data_sources[selected_item]['path'],
