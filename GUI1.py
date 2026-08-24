@@ -2,8 +2,8 @@ import sys
 from pathlib import Path
 import pandas as pd
 import pyqtgraph as pg
+from functools import partial
 
-from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
     QApplication,
     QMainWindow,
@@ -36,30 +36,65 @@ class PyPlotWindow(QMainWindow):
         self._createPlotWidget()
 
     def _createTopBar(self):
-        self.top_layout = QHBoxLayout()
+        self._top_layout = QHBoxLayout()
+
         self.refresh_button = QPushButton("Refresh")
-        self.dropdown = QComboBox()
-        self.top_layout.addWidget(self.dropdown)
-        self.top_layout.addStretch()
-        self.top_layout.addWidget(self.refresh_button)
-        self._generalLayout.addLayout(self.top_layout)
+        self.dropdown_left = QComboBox()
+        self.dropdown_right = QComboBox()
+
+        self._top_layout.addWidget(self.dropdown_left, 2)
+        self._top_layout.addStretch(1)
+        self._top_layout.addWidget(self.dropdown_right, 2)
+        self._top_layout.addStretch(1)
+        self._top_layout.addWidget(self.refresh_button, 1)
+
+        self._generalLayout.addLayout(self._top_layout)
     
     def setDropdownItems(self, items):
-        self.dropdown.addItems(items)
+        self.dropdown_left.addItems(items)
+        self.dropdown_right.addItems(items)
     
-    def getSelectedItem(self):
-        return self.dropdown.currentText()
+    def getSelectedItem(self, side):
+        return self.dropdown_left.currentText() if side == 'left' else self.dropdown_right.currentText()
 
     def _createPlotWidget(self):
         self.plot_widget = pg.PlotWidget(axisItems={'bottom': pg.DateAxisItem(orientation='bottom')}) # followup
         self.plot_widget.showGrid(x=True, y=True)
+        self.plot_widget.addLegend()
         self._generalLayout.addWidget(self.plot_widget)
+
+        self.p1 = self.plot_widget.plotItem
+        # Make a None check on vb and plotItem
+        self.vb1 = self.p1.vb
+        self.p1.showAxis('right')
+        self.p1.setLabel('bottom', 'ShotTime')
+        self.vb2 = pg.ViewBox()
+        self.p1.scene().addItem(self.vb2)
+        self.p1.getAxis('right').linkToView(self.vb2)
+        self.vb2.setXLink(self.vb1)
+        
+        self._updateResize()
+        self.vb1.sigResized.connect(self._updateResize)
+
+        # use PlotDataItem insetad of plot() for efficient plotting with setData()
+        self.curve1 = pg.PlotDataItem(pen=None, symbol='o', symbolPen='y', symbolSize=5, symbolBrush='y')
+        self.curve2 = pg.PlotDataItem(pen=None, symbol='o', symbolPen='b', symbolSize=5, symbolBrush='b')
+        self.p1.addItem(self.curve1)
+        self.vb2.addItem(self.curve2)
+    
+    def _updateResize(self): # aligns vb2 to vb1's borders upon instantiation and resizing
+        self.vb2.setGeometry(self.vb1.sceneBoundingRect())
+        self.vb2.linkedViewChanged(self.vb1, self.vb2.XAxis)    # Usual practice in pg for sync.
     
     def drawPlot(self, data_dict):
-        self.plot_widget.clear()
-        self.plot_widget.setLabel('left', data_dict['y_data']['name']) 
-        self.plot_widget.setLabel('bottom', 'ShotTime')
-        self.plot_widget.plot(data_dict['x_data'], data_dict['y_data']['data'], pen=None, symbol='o', symbolSize=5, symbolPen='y', symbolBrush='y', name=data_dict['y_data']['name'])
+        if data_dict['left']:
+            self.p1.setLabel('left', data_dict['left']['y_data']['name'])
+            self.curve1.setData(data_dict['left']['x_data'].to_numpy(), data_dict['left']['y_data']['data'].to_numpy())
+            #.to_numpy() for efficiency
+        
+        if data_dict['right']:
+            self.p1.setLabel('right', data_dict['right']['y_data']['name'])
+            self.curve2.setData(data_dict['right']['x_data'].to_numpy(), data_dict['right']['y_data']['data'].to_numpy())
 
 # ---------------- MODEL-------------
 
@@ -72,26 +107,22 @@ def getDatedDirs(dir):
                 
 sorted_dated_dirs = sorted(getDatedDirs(DIRECTORY), reverse=True)
 
-# The above runs only once in the program's time to lower runtime, but it would be a problem for refresh 
-# if the experiment is being run during midnight. So, maybe see if it's a necessary problem to modify this
-# to run everytime a refresh is activated.
-
 class PyPlotModel:
     def __init__(self):
         self._data_sources = {}
-        self.data_dict = {}
+        self.data_dict = {'left': None, 'right': None}
         self.possible_y_plots = [
             "Position", 
             "ExpectedLaserShotNo", 
             "actualpressure[bar]", 
             "X", "Y", "Z", "U", "V", "W"
         ]
-        self.current_dir_idx = 0
+        self.current_dir_idx = {'left': 0, 'right': 0}
         self._initializeDataSources()
         self.dropdown_items = sorted(self._data_sources.keys())
 
     def _initializeDataSources(self): 
-        for file_path in sorted_dated_dirs[self.current_dir_idx].rglob("*.txt"):
+        for file_path in sorted_dated_dirs[0].rglob("*.txt"):
             folder_name = file_path.parent.name
             file_name = file_path.stem
 
@@ -125,56 +156,55 @@ class PyPlotModel:
                 'y_data': {'name': y_name, 'data': df[y_name]}
             }
     
-    def loadData(self, selected_item):
-        self.current_dir_idx = 0
-        self.data_dict = self._fetchData(
+    def loadData(self, side, selected_item):
+        self.current_dir_idx[side] = 0
+        self.data_dict[side] = self._fetchData(
             self._data_sources[selected_item]['path'],
             self._data_sources[selected_item]['y_name']
         )
 
-    def loadHistoryData(self, selected_item):
+    def loadHistoryData(self, side, selected_item):
         original_path = self._data_sources[selected_item]['path']
 
-        self.current_dir_idx += 1
-        if self.current_dir_idx >= len(sorted_dated_dirs):
-            return 1
+        self.current_dir_idx[side] += 1
+        # Stop when oldest dir is reached
+        if self.current_dir_idx[side] >= len(sorted_dated_dirs):
+            return True
 
-        older_dir = sorted_dated_dirs[self.current_dir_idx]
+        older_dir = sorted_dated_dirs[self.current_dir_idx[side]]
         older_path = older_dir / original_path.parent.name / original_path.name
 
-        if older_path.exists():
+        if older_path.exists(): # Make sure path exists even if dir is not oldest (some days camera is not recorded)
             older_data = self._fetchData(
                 older_path,
                 self._data_sources[selected_item]['y_name']
             )
-
+            # Make a None check on data_dict[side]
             older_x, older_y = older_data['x_data'], older_data['y_data']['data']
-            current_x, current_y = self.data_dict['x_data'], self.data_dict['y_data']['data']
+            current_x, current_y = self.data_dict[side]['x_data'], self.data_dict[side]['y_data']['data']
 
-            self.data_dict['x_data'] = pd.concat([older_x, current_x], ignore_index=True)
-            self.data_dict['y_data']['data'] = pd.concat([older_y, current_y], ignore_index=True)
-    #test comment.
-    def refreshData(self, selected_item):
+            self.data_dict[side]['x_data'] = pd.concat([older_x, current_x], ignore_index=True)
+            self.data_dict[side]['y_data']['data'] = pd.concat([older_y, current_y], ignore_index=True)
+
+    def refreshData(self, side, selected_item):
         new_data = self._fetchData(
             self._data_sources[selected_item]['path'],
             self._data_sources[selected_item]['y_name']
         )
         
-        if self.data_dict:
+        if self.data_dict[side]:  # check if data dict is populated, otherwise refresh populates
             new_x, new_y = new_data['x_data'], new_data['y_data']['data']
-            current_x, current_y = self.data_dict['x_data'], self.data_dict['y_data']['data']
+            current_x, current_y = self.data_dict[side]['x_data'], self.data_dict[side]['y_data']['data']
 
             current_max_time = current_x.max()
             mask = new_x > current_max_time
             
             new_x, new_y = new_x[mask], new_y[mask]
 
-            self.data_dict['x_data'] = pd.concat([current_x, new_x], ignore_index=True)
-            self.data_dict['y_data']['data'] = pd.concat([current_y, new_y], ignore_index=True)
+            self.data_dict[side]['x_data'] = pd.concat([current_x, new_x], ignore_index=True)
+            self.data_dict[side]['y_data']['data'] = pd.concat([current_y, new_y], ignore_index=True)
         else:
-            self.data_dict = new_data
-
-        print("Refreshed")
+            self.data_dict[side] = new_data
 
 # --------------Controller------------
 
@@ -183,49 +213,72 @@ class PyPlotController:
         self._model = model
         self._view = view
 
-        self._loadHistoryConnected = True
+        self._loadHistoryConnected = {'left' : True, 'right' : True}
+        self._left_slot = partial(self._loadHistoryPLot, side='left')
+        self._right_slot = partial(self._loadHistoryPLot, side='right')
         self._view.setDropdownItems(self._model.dropdown_items)
         self._connectSignalsAndSlots()
     
-    def _loadPlot(self, selected_item):
-        self._model.loadData(selected_item)
+    def _loadPlot(self, side):
+        selected_item = self._view.getSelectedItem(side)
+        self._model.loadData(side, selected_item)
         self._view.drawPlot(self._model.data_dict)
 
         self._view.plot_widget.enableAutoRange()
 
-        if not self._loadHistoryConnected:
-            self._view.plot_widget.sigXRangeChanged.connect(self._loadHistoryPlot)
-            self._loadHistoryConnected = True
+        if not self._loadHistoryConnected[side]:
+            slot_map = {
+                'left': self._left_slot,
+                'right': self._right_slot
+            }
+            self._view.plot_widget.sigXRangeChanged.connect(slot_map[side])
+            self._loadHistoryConnected[side] = True
         
     def _refreshPlot(self):
-        selected_item = self._view.getSelectedItem()
-        self._model.refreshData(selected_item)
+        for side in ['left', 'right']:
+            selected_item = self._view.getSelectedItem(side)
+            self._model.refreshData(side, selected_item)
+
         self._view.drawPlot(self._model.data_dict)
+        print("Refreshsed")
     
-    def _loadHistoryPlot(self, emitter, x_range):
+    def _loadHistoryPLot(self, emitter, x_range, side): # sigXRangeChanged signal object passes the emitter
+        # object as a first arg to the list of connected funcs and the x_range as second
         x_min, x_max = x_range
-        midnight_min = pd.to_datetime(self._model.data_dict['x_data'].min(), unit='s').normalize()
+
+        if self._model.data_dict[side] == None: # Check if data is loaded
+            return
+
+        midnight_min = pd.to_datetime(self._model.data_dict[side]['x_data'].min(), unit='s').normalize()
+        # make the mask on the prev day's date later
         x_min_dt = pd.to_datetime(x_min, unit='s')
 
         if x_min_dt < midnight_min:
-            selected_item = self._view.getSelectedItem()
-            if self._model.loadHistoryData(selected_item) == 1:
-                self._view.plot_widget.sigXRangeChanged.disconnect(self._loadHistoryPlot)
-                self._loadHistoryConnected = False
-                print('No more historical data')
-            self._model.loadHistoryData(selected_item)
+            selected_item = self._view.getSelectedItem(side)
+            is_exhausted = self._model.loadHistoryData(side, selected_item)
+
+            if is_exhausted:    # Check if data is exhausted
+                print(f"No more historical {self._model.data_dict[side]['y_data']['name']} data.")
+                disconnect_slot = self._left_slot if side == 'left' else self._right_slot
+                self._view.plot_widget.sigXRangeChanged.disconnect(disconnect_slot)
+                self._loadHistoryConnected[side] = False
+
             self._view.drawPlot(self._model.data_dict)
 
+
     def _connectSignalsAndSlots(self):
-        self._view.dropdown.textActivated.connect(self._loadPlot)
+        # changed textActivated to activated for compatability with pyqt5
+        self._view.dropdown_left.activated.connect(lambda : self._loadPlot('left'))
+        self._view.dropdown_right.activated.connect(lambda : self._loadPlot('right'))
         self._view.refresh_button.clicked.connect(self._refreshPlot)
-        self._view.plot_widget.sigXRangeChanged.connect(self._loadHistoryPlot)
+        self._view.plot_widget.sigXRangeChanged.connect(self._left_slot)
+        self._view.plot_widget.sigXRangeChanged.connect(self._right_slot)
         
 def main():
     pyplotApp = QApplication([])
     pyplotWindow = PyPlotWindow()
     pyplotWindow.show()
-    controller = PyPlotController(model=PyPlotModel(), view=pyplotWindow)
+    controller = PyPlotController(model=PyPlotModel(), view=pyplotWindow)   # save to a variable for garbage collector
     sys.exit(pyplotApp.exec())
     
 
