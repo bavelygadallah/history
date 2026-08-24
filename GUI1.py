@@ -4,6 +4,7 @@ import pandas as pd
 import pyqtgraph as pg
 from functools import partial
 
+from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
     QApplication,
     QMainWindow,
@@ -60,14 +61,24 @@ class PyPlotWindow(QMainWindow):
     def _createPlotWidget(self):
         self.plot_widget = pg.PlotWidget(axisItems={'bottom': pg.DateAxisItem(orientation='bottom')}) # followup
         self.plot_widget.showGrid(x=True, y=True)
-        self.plot_widget.addLegend()
         self._generalLayout.addWidget(self.plot_widget)
+
+        self._legend = self.plot_widget.addLegend()
+        # adds vertical lines to highlight end of displayed history data
+        left_pen = pg.mkPen({'color': 'y', 'width': 1, 'style': Qt.PenStyle.DashLine})
+        right_pen = pg.mkPen({'color' : 'r', 'width' : 1, 'style': Qt.PenStyle.DotLine})
+        self.left_line = pg.InfiniteLine(pen=left_pen)
+        self.left_line.setVisible(False)
+        self.right_line = pg.InfiniteLine(pen=right_pen)
+        self.right_line.setVisible(False)
 
         self.p1 = self.plot_widget.plotItem
         # Make a None check on vb and plotItem
         self.vb1 = self.p1.vb
         self.p1.showAxis('right')
         self.p1.setLabel('bottom', 'ShotTime')
+        self.p1.addItem(self.left_line)
+        self.p1.addItem(self.right_line)
         self.vb2 = pg.ViewBox()
         self.p1.scene().addItem(self.vb2)
         self.p1.getAxis('right').linkToView(self.vb2)
@@ -76,25 +87,48 @@ class PyPlotWindow(QMainWindow):
         self._updateResize()
         self.vb1.sigResized.connect(self._updateResize)
 
-        # use PlotDataItem insetad of plot() for efficient plotting with setData()
+        # used PlotDataItem instead of plot() for efficient plotting with setData()
         self.curve1 = pg.PlotDataItem(pen=None, symbol='o', symbolPen='y', symbolSize=5, symbolBrush='y')
-        self.curve2 = pg.PlotDataItem(pen=None, symbol='o', symbolPen='b', symbolSize=5, symbolBrush='b')
+        self.curve2 = pg.PlotDataItem(pen=None, symbol='o', symbolPen='r', symbolSize=5, symbolBrush='r')
         self.p1.addItem(self.curve1)
         self.vb2.addItem(self.curve2)
-    
+
+        # makes a dictionary of curves, lines etc for easier access in other classes
+        self.sides = ['left', 'right']
+        self.curves = {
+            'left' : self.curve1,
+            'right' : self.curve2
+        }
+        self.view_boxes = {
+            'left' : self.vb1,
+            'right' : self.vb2
+        }
+        self.lines = {
+            'left' : self.left_line,
+            'right' : self.right_line
+        }
+
     def _updateResize(self): # aligns vb2 to vb1's borders upon instantiation and resizing
         self.vb2.setGeometry(self.vb1.sceneBoundingRect())
-        self.vb2.linkedViewChanged(self.vb1, self.vb2.XAxis)    # Usual practice in pg for sync.
+        self.vb2.linkedViewChanged(self.vb1, self.vb2.XAxis)    # usual practice in pg for sync.
     
-    def drawPlot(self, data_dict):
-        if data_dict['left']:
-            self.p1.setLabel('left', data_dict['left']['y_data']['name'])
-            self.curve1.setData(data_dict['left']['x_data'].to_numpy(), data_dict['left']['y_data']['data'].to_numpy())
-            #.to_numpy() for efficiency
-        
-        if data_dict['right']:
-            self.p1.setLabel('right', data_dict['right']['y_data']['name'])
-            self.curve2.setData(data_dict['right']['x_data'].to_numpy(), data_dict['right']['y_data']['data'].to_numpy())
+    def drawNewPlot(self, data_dict):
+        self._legend.clear()
+
+        for side in self.sides:
+            if data_dict[side]: # makes sure the data isn't None.
+                self._setPlotData(side, data_dict)
+                self.p1.setLabel(side, data_dict[side]['y_data']['name'])
+                self._legend.addItem(self.curves[side], name=data_dict[side]['y_data']['name'])
+
+    def updatePlot(self, data_dict):
+        for side in self.sides:
+            if data_dict[side]: 
+                self._setPlotData(side, data_dict)
+
+    def _setPlotData(self, side, data_dict):
+        self.curves[side].setData(data_dict[side]['x_data'].to_numpy(), data_dict[side]['y_data']['data'].to_numpy())
+        #.to_numpy() for efficiency
 
 # ---------------- MODEL-------------
 
@@ -167,14 +201,14 @@ class PyPlotModel:
         original_path = self._data_sources[selected_item]['path']
 
         self.current_dir_idx[side] += 1
-        # Stop when oldest dir is reached
+        # Stops when oldest dir is reached
         if self.current_dir_idx[side] >= len(sorted_dated_dirs):
             return True
 
         older_dir = sorted_dated_dirs[self.current_dir_idx[side]]
         older_path = older_dir / original_path.parent.name / original_path.name
 
-        if older_path.exists(): # Make sure path exists even if dir is not oldest (some days camera is not recorded)
+        if older_path.exists(): # Makes sure path exists even if dir is not oldest (some days camera is not recorded)
             older_data = self._fetchData(
                 older_path,
                 self._data_sources[selected_item]['y_name']
@@ -192,7 +226,7 @@ class PyPlotModel:
             self._data_sources[selected_item]['y_name']
         )
         
-        if self.data_dict[side]:  # check if data dict is populated, otherwise refresh populates
+        if self.data_dict[side]:  # checks if data dict is populated, otherwise refresh populates
             new_x, new_y = new_data['x_data'], new_data['y_data']['data']
             current_x, current_y = self.data_dict[side]['x_data'], self.data_dict[side]['y_data']['data']
 
@@ -222,9 +256,11 @@ class PyPlotController:
     def _loadPlot(self, side):
         selected_item = self._view.getSelectedItem(side)
         self._model.loadData(side, selected_item)
-        self._view.drawPlot(self._model.data_dict)
+        self._view.drawNewPlot(self._model.data_dict)
 
-        self._view.plot_widget.enableAutoRange()
+        # check which type of autoRange is desired and explain the loading caveat
+        self._view.view_boxes[side].enableAutoRange()
+        self._view.lines[side].setVisible(False)
 
         if not self._loadHistoryConnected[side]:
             slot_map = {
@@ -239,32 +275,34 @@ class PyPlotController:
             selected_item = self._view.getSelectedItem(side)
             self._model.refreshData(side, selected_item)
 
-        self._view.drawPlot(self._model.data_dict)
+        self._view.drawNewPlot(self._model.data_dict)
         print("Refreshsed")
     
     def _loadHistoryPLot(self, emitter, x_range, side): # sigXRangeChanged signal object passes the emitter
         # object as a first arg to the list of connected funcs and the x_range as second
         x_min, x_max = x_range
 
-        if self._model.data_dict[side] == None: # Check if data is loaded
+        if self._model.data_dict[side] == None: # Checks if data is loaded
             return
-
-        midnight_min = pd.to_datetime(self._model.data_dict[side]['x_data'].min(), unit='s').normalize()
+        
+        oldest_x = self._model.data_dict[side]['x_data'].min()
+        midnight_min = pd.to_datetime(oldest_x, unit='s').normalize()
         # make the mask on the prev day's date later
         x_min_dt = pd.to_datetime(x_min, unit='s')
 
         if x_min_dt < midnight_min:
             selected_item = self._view.getSelectedItem(side)
-            is_exhausted = self._model.loadHistoryData(side, selected_item)
 
-            if is_exhausted:    # Check if data is exhausted
-                print(f"No more historical {self._model.data_dict[side]['y_data']['name']} data.")
+            # Loads historyData and checks if data is exhausted
+            is_exhausted = self._model.loadHistoryData(side, selected_item)
+            if is_exhausted:
+                self._view.lines[side].setValue(oldest_x)
+                self._view.lines[side].setVisible(True)
                 disconnect_slot = self._left_slot if side == 'left' else self._right_slot
                 self._view.plot_widget.sigXRangeChanged.disconnect(disconnect_slot)
                 self._loadHistoryConnected[side] = False
 
-            self._view.drawPlot(self._model.data_dict)
-
+            self._view.updatePlot(self._model.data_dict)
 
     def _connectSignalsAndSlots(self):
         # changed textActivated to activated for compatability with pyqt5
@@ -278,7 +316,7 @@ def main():
     pyplotApp = QApplication([])
     pyplotWindow = PyPlotWindow()
     pyplotWindow.show()
-    controller = PyPlotController(model=PyPlotModel(), view=pyplotWindow)   # save to a variable for garbage collector
+    controller = PyPlotController(model=PyPlotModel(), view=pyplotWindow)   # saves to a variable for garbage collector
     sys.exit(pyplotApp.exec())
     
 
