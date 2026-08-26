@@ -1,10 +1,10 @@
-import sys
+import sys, copy
 from pathlib import Path
 import pandas as pd
 import pyqtgraph as pg
-from functools import partial
 
 from PyQt6.QtCore import Qt
+from typing import Any
 from PyQt6.QtWidgets import (
     QApplication,
     QMainWindow,
@@ -64,7 +64,8 @@ class PyPlotWindow(QMainWindow):
         self._generalLayout.addWidget(self.plot_widget)
 
         self._legend = self.plot_widget.addLegend()
-        # adds vertical lines to highlight end of displayed history data
+
+        # makes vertical lines to highlight end of displayed history data (we add them in controller)
         left_pen = pg.mkPen({'color': 'y', 'width': 1, 'style': Qt.PenStyle.DashLine})
         right_pen = pg.mkPen({'color' : 'r', 'width' : 1, 'style': Qt.PenStyle.DotLine})
         self.left_line = pg.InfiniteLine(pen=left_pen)
@@ -73,8 +74,11 @@ class PyPlotWindow(QMainWindow):
         self.right_line.setVisible(False)
 
         self.p1 = self.plot_widget.plotItem
-        # Make a None check on vb and plotItem
+        assert self.p1 is not None
         self.vb1 = self.p1.vb
+        assert self.vb1 is not None
+        # assertion is just for Pyrefly
+
         self.p1.showAxis('right')
         self.p1.setLabel('bottom', 'ShotTime')
         self.p1.addItem(self.left_line)
@@ -116,9 +120,9 @@ class PyPlotWindow(QMainWindow):
         self._legend.clear()
 
         for side in self.sides:
-            if data_dict[side]: # makes sure the data isn't None.
+            if data_dict[side]: # makes sure the data isn't None, otherwise plots nothing
                 self._setPlotData(side, data_dict)
-                self.p1.setLabel(side, data_dict[side]['y_data']['name'])
+                self.p1.setLabel(side, data_dict[side]['y_data']['name'])   # type: ignore
                 self._legend.addItem(self.curves[side], name=data_dict[side]['y_data']['name'])
 
     def updatePlot(self, data_dict):
@@ -151,7 +155,7 @@ class PyPlotModel:
             "actualpressure[bar]", 
             "X", "Y", "Z", "U", "V", "W"
         ]
-        self.current_dir_idx = {'left': 0, 'right': 0}
+        self.current_dir_idx = 0
         self._initializeDataSources()
         self.dropdown_items = sorted(self._data_sources.keys())
 
@@ -170,7 +174,7 @@ class PyPlotModel:
                         'y_name': y_name
                     }
 
-    def _fetchData(self, path, y_name): # how to handle the raise here without ruining the rest
+    def _fetchData(self, path, y_name):
         df = pd.read_csv(path, sep='\t', comment='#')
         # X, Y and Z values are saved in .txt wrongly.
         if y_name in ["X", "Y", "Z"]:
@@ -191,34 +195,34 @@ class PyPlotModel:
             }
     
     def loadData(self, side, selected_item):
-        self.current_dir_idx[side] = 0
-        self.data_dict[side] = self._fetchData(
-            self._data_sources[selected_item]['path'],
-            self._data_sources[selected_item]['y_name']
-        )
+        self.data_dict[side] = None # clears data upon new loading: necessary so that 
+        # loadHistoryData knows whether to append or load new data based on this
 
-    def loadHistoryData(self, side, selected_item):
+        loading_idx = 0
+        while loading_idx <= self.current_dir_idx:
+            self.loadHistoryData(side, selected_item, loading_idx)
+            loading_idx += 1
+
+    def loadHistoryData(self, side, selected_item, idx):
         original_path = self._data_sources[selected_item]['path']
-
-        self.current_dir_idx[side] += 1
-        # Stops when oldest dir is reached
-        if self.current_dir_idx[side] >= len(sorted_dated_dirs):
-            return True
-
-        older_dir = sorted_dated_dirs[self.current_dir_idx[side]]
+        older_dir = sorted_dated_dirs[idx]    
         older_path = older_dir / original_path.parent.name / original_path.name
 
-        if older_path.exists(): # Makes sure path exists even if dir is not oldest (some days camera is not recorded)
+        if older_path.exists(): # makes sure path exists even if dir is not oldest (some days camera is not recorded)
             older_data = self._fetchData(
                 older_path,
                 self._data_sources[selected_item]['y_name']
             )
-            # Make a None check on data_dict[side]
-            older_x, older_y = older_data['x_data'], older_data['y_data']['data']
-            current_x, current_y = self.data_dict[side]['x_data'], self.data_dict[side]['y_data']['data']
 
-            self.data_dict[side]['x_data'] = pd.concat([older_x, current_x], ignore_index=True)
-            self.data_dict[side]['y_data']['data'] = pd.concat([older_y, current_y], ignore_index=True)
+            if self.data_dict[side]: # checks if there's data to know whether to go append or only load
+                older_x, older_y = older_data['x_data'], older_data['y_data']['data']
+                current_x, current_y = self.data_dict[side]['x_data'], self.data_dict[side]['y_data']['data'] # type: ignore
+
+                self.data_dict[side]['x_data'] = pd.concat([older_x, current_x], ignore_index=True) # type: ignore
+                self.data_dict[side]['y_data']['data'] = pd.concat([older_y, current_y], ignore_index=True) # type: ignore
+            else:
+                self.data_dict[side] = older_data
+            
 
     def refreshData(self, side, selected_item):
         new_data = self._fetchData(
@@ -228,15 +232,15 @@ class PyPlotModel:
         
         if self.data_dict[side]:  # checks if data dict is populated, otherwise refresh populates
             new_x, new_y = new_data['x_data'], new_data['y_data']['data']
-            current_x, current_y = self.data_dict[side]['x_data'], self.data_dict[side]['y_data']['data']
+            current_x, current_y = self.data_dict[side]['x_data'], self.data_dict[side]['y_data']['data']   # type: ignore
 
             current_max_time = current_x.max()
             mask = new_x > current_max_time
             
-            new_x, new_y = new_x[mask], new_y[mask]
+            new_x, new_y = new_x[mask], new_y[mask] # type: ignore
 
-            self.data_dict[side]['x_data'] = pd.concat([current_x, new_x], ignore_index=True)
-            self.data_dict[side]['y_data']['data'] = pd.concat([current_y, new_y], ignore_index=True)
+            self.data_dict[side]['x_data'] = pd.concat([current_x, new_x], ignore_index=True)   # type: ignore
+            self.data_dict[side]['y_data']['data'] = pd.concat([current_y, new_y], ignore_index=True)   # type: ignore
         else:
             self.data_dict[side] = new_data
 
@@ -247,28 +251,51 @@ class PyPlotController:
         self._model = model
         self._view = view
 
-        self._loadHistoryConnected = {'left' : True, 'right' : True}
-        self._left_slot = partial(self._loadHistoryPLot, side='left')
-        self._right_slot = partial(self._loadHistoryPLot, side='right')
+        self._load_history_connected = True
         self._view.setDropdownItems(self._model.dropdown_items)
         self._connectSignalsAndSlots()
+
+    def _connectSignalsAndSlots(self):
+        # changed textActivated to activated for compatability with pyqt5
+        self._view.dropdown_left.activated.connect(lambda : self._loadPlot('left'))
+        self._view.dropdown_right.activated.connect(lambda : self._loadPlot('right'))
+        self._view.refresh_button.clicked.connect(self._refreshPlot)
+        self._view.plot_widget.sigXRangeChanged.connect(self._loadHistoryPlot)
     
     def _loadPlot(self, side):
+        # ask Felipe which type of autoRange is desired upon loading and explain the caveats
+        if self._model.data_dict['left'] is None and self._model.data_dict['right'] is None:
+            self._view.view_boxes[side].enableAutoRange()
+        # interestingly, if vb1 is loaded first, we only need the else clause. This comes from a quirk in pg: once
+        # self.curves['left'].setData(...) in the view, vb1 autoranges bfr the else block here is called,
+        # and since vb2's x-axis is linked to vb1's, it follows suit. On the contrary, if vb2 is loaded first,
+        # vb1 doesn't autorange and neither does vb2, hence the if/else block.
+        else:
+            self._view.view_boxes[side].enableAutoRange('y')
+
         selected_item = self._view.getSelectedItem(side)
         self._model.loadData(side, selected_item)
         self._view.drawNewPlot(self._model.data_dict)
 
-        # check which type of autoRange is desired and explain the loading caveat
-        self._view.view_boxes[side].enableAutoRange()
-        self._view.lines[side].setVisible(False)
+        side_oldest_x = self._model.data_dict[side]['x_data'].min()
+        # checks if data is exhausted to show vertical line and disconnect _loadHistoryPlot
+        self._isExhausted(self._model.current_dir_idx >= len(sorted_dated_dirs) - 1, side, side_oldest_x)
 
-        if not self._loadHistoryConnected[side]:
-            slot_map = {
-                'left': self._left_slot,
-                'right': self._right_slot
-            }
-            self._view.plot_widget.sigXRangeChanged.connect(slot_map[side])
-            self._loadHistoryConnected[side] = True
+    def _isExhausted(self, boolean, side, minimum):
+        if boolean:
+            self._view.lines[side].setValue(minimum)
+            self._view.lines[side].setVisible(True)
+            
+            if self._load_history_connected:
+                self._view.plot_widget.sigXRangeChanged.disconnect(self._loadHistoryPlot)
+                self._load_history_connected = False
+        else:
+            self._view.lines[side].setVisible(False)
+            if not self._load_history_connected:    # not really needed but leave it for future changes
+                self._view.plot_widget.sigXRangeChanged.connect(self._loadHistoryPlot)
+                self._load_history_connected = True
+            
+        return boolean
         
     def _refreshPlot(self):
         for side in ['left', 'right']:
@@ -278,39 +305,49 @@ class PyPlotController:
         self._view.drawNewPlot(self._model.data_dict)
         print("Refreshsed")
     
-    def _loadHistoryPLot(self, emitter, x_range, side): # sigXRangeChanged signal object passes the emitter
+    def _loadHistoryPlot(self, emitter, x_range): # sigXRangeChanged signal object passes the emitter
         # object as a first arg to the list of connected funcs and the x_range as second
         x_min, x_max = x_range
 
-        if self._model.data_dict[side] == None: # Checks if data is loaded
+        if not any(self._model.data_dict.values()):
             return
+
+        mins = []
+        for side in self._view.sides:
+            if self._model.data_dict[side]:
+                mins.append(self._model.data_dict[side]['x_data'].min())
         
-        oldest_x = self._model.data_dict[side]['x_data'].min()
+        oldest_x = min(mins)
         midnight_min = pd.to_datetime(oldest_x, unit='s').normalize()
+
         # make the mask on the prev day's date later
         x_min_dt = pd.to_datetime(x_min, unit='s')
 
         if x_min_dt < midnight_min:
-            selected_item = self._view.getSelectedItem(side)
+            # does is_exhausted on each side and returns if both are true. While both sides
+            # share the same index, is_exhausted should be called twice to draw both lines
+            is_finished = []
+            for side in self._view.sides:
+                if self._model.data_dict[side]:
+                    side_oldest_x = self._model.data_dict[side]['x_data'].min()
+                    is_finished.append(self._isExhausted(
+                        self._model.current_dir_idx >= len(sorted_dated_dirs) - 1, 
+                        side, side_oldest_x
+                    ))
 
-            # Loads historyData and checks if data is exhausted
-            is_exhausted = self._model.loadHistoryData(side, selected_item)
-            if is_exhausted:
-                self._view.lines[side].setValue(oldest_x)
-                self._view.lines[side].setVisible(True)
-                disconnect_slot = self._left_slot if side == 'left' else self._right_slot
-                self._view.plot_widget.sigXRangeChanged.disconnect(disconnect_slot)
-                self._loadHistoryConnected[side] = False
+            if all(is_finished):
+                return
 
-            self._view.updatePlot(self._model.data_dict)
+            # if not all are exhausted, increments the index and calls loadhistorydata on each side
+            self._model.current_dir_idx += 1
 
-    def _connectSignalsAndSlots(self):
-        # changed textActivated to activated for compatability with pyqt5
-        self._view.dropdown_left.activated.connect(lambda : self._loadPlot('left'))
-        self._view.dropdown_right.activated.connect(lambda : self._loadPlot('right'))
-        self._view.refresh_button.clicked.connect(self._refreshPlot)
-        self._view.plot_widget.sigXRangeChanged.connect(self._left_slot)
-        self._view.plot_widget.sigXRangeChanged.connect(self._right_slot)
+            for side in self._view.sides:
+                if self._model.data_dict[side]:
+                    selected_item = self._view.getSelectedItem(side)
+                    self._model.loadHistoryData(side, selected_item, self._model.current_dir_idx)
+
+        self._view.updatePlot(self._model.data_dict)
+
         
 def main():
     pyplotApp = QApplication([])
