@@ -4,7 +4,6 @@ import pandas as pd
 import pyqtgraph as pg
 
 from PyQt6.QtCore import Qt
-from typing import Any
 from PyQt6.QtWidgets import (
     QApplication,
     QMainWindow,
@@ -277,7 +276,7 @@ class PyPlotController:
             self._model.data_dict[side] = None
             self._view.lines[side].setVisible(False)
 
-            if not any(self._model.data_dict.values()): # sets index to 0 if both plots are empty to restart history loading
+            if not any(self._model.data_dict.values()): # sets index to 0 if both plots are empty
                 self._model.current_dir_idx = 0
 
             self._view.drawNewPlot(self._model.data_dict)
