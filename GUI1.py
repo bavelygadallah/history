@@ -1,4 +1,4 @@
-import sys, copy
+import sys
 from pathlib import Path
 import pandas as pd
 import pyqtgraph as pg
@@ -17,7 +17,7 @@ from PyQt6.QtWidgets import (
 
 WINDOW_SIZE_X = 1000
 WINDOW_SIZE_Y = 600
-DIRECTORY = r"D:\My Drive\DAAD\hiwi\history_gui"
+DIRECTORY = r"D:\My Drive\DAAD\hiwi\history_gui" # change as needed
 
 class PyPlotWindow(QMainWindow):
     def __init__(self):
@@ -52,8 +52,8 @@ class PyPlotWindow(QMainWindow):
         self._generalLayout.addLayout(self._top_layout)
     
     def setDropdownItems(self, items):
-        self.dropdown_left.addItems(items)
-        self.dropdown_right.addItems(items)
+        self.dropdown_left.addItems(["-- Select Left Data --"] + items)
+        self.dropdown_right.addItems(["-- Select Right Data --"] + items)
     
     def getSelectedItem(self, side):
         return self.dropdown_left.currentText() if side == 'left' else self.dropdown_right.currentText()
@@ -120,10 +120,14 @@ class PyPlotWindow(QMainWindow):
         self._legend.clear()
 
         for side in self.sides:
-            if data_dict[side]: # makes sure the data isn't None, otherwise plots nothing
+            if data_dict[side]: # makes sure the data isn't None, wipes the screen
                 self._setPlotData(side, data_dict)
                 self.p1.setLabel(side, data_dict[side]['y_data']['name'])   # type: ignore
                 self._legend.addItem(self.curves[side], name=data_dict[side]['y_data']['name'])
+            else:
+                self.curves[side].clear()
+                self.p1.setLabel(side, '')  #type: ignore
+                # the reason it wipes the screen explicitly is to make selecting 'default' item clear the screen
 
     def updatePlot(self, data_dict):
         for side in self.sides:
@@ -251,6 +255,9 @@ class PyPlotController:
         self._model = model
         self._view = view
 
+        # selecting default item erases data
+        self._default_items = ['-- Select Left Data --', '-- Select Right Data --']
+
         self._load_history_connected = True
         self._view.setDropdownItems(self._model.dropdown_items)
         self._connectSignalsAndSlots()
@@ -274,6 +281,13 @@ class PyPlotController:
             self._view.view_boxes[side].enableAutoRange('y')
 
         selected_item = self._view.getSelectedItem(side)
+        
+        if selected_item in self._default_items:
+            self._model.data_dict[side] = None
+            self._view.lines[side].setVisible(False)
+            self._view.drawNewPlot(self._model.data_dict)
+            return
+
         self._model.loadData(side, selected_item)
         self._view.drawNewPlot(self._model.data_dict)
 
@@ -300,6 +314,10 @@ class PyPlotController:
     def _refreshPlot(self):
         for side in ['left', 'right']:
             selected_item = self._view.getSelectedItem(side)
+            
+            if selected_item in self._default_items:
+                continue
+
             self._model.refreshData(side, selected_item)
 
         self._view.drawNewPlot(self._model.data_dict)
@@ -309,9 +327,10 @@ class PyPlotController:
         # object as a first arg to the list of connected funcs and the x_range as second
         x_min, x_max = x_range
 
-        if not any(self._model.data_dict.values()):
+        if not any(self._model.data_dict.values()): # if both sides are None returns
             return
 
+        # calculates oldest x value in data_dict and compares to x_min to know whether to load history data or not
         mins = []
         for side in self._view.sides:
             if self._model.data_dict[side]:
@@ -338,7 +357,7 @@ class PyPlotController:
             if all(is_finished):
                 return
 
-            # if not all are exhausted, increments the index and calls loadhistorydata on each side
+            # if not all are exhausted, increments the index and calls loadHistoryData on each side
             self._model.current_dir_idx += 1
 
             for side in self._view.sides:
