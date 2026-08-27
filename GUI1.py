@@ -270,8 +270,21 @@ class PyPlotController:
         self._view.plot_widget.sigXRangeChanged.connect(self._loadHistoryPlot)
     
     def _loadPlot(self, side):
-        # ask Felipe which type of autoRange is desired upon loading and explain the caveats
-        if self._model.data_dict['left'] is None and self._model.data_dict['right'] is None:
+        selected_item = self._view.getSelectedItem(side)
+
+        # checks if default item is chosen to clear plot
+        if selected_item in self._default_items:
+            self._model.data_dict[side] = None
+            self._view.lines[side].setVisible(False)
+
+            if not any(self._model.data_dict.values()): # sets index to 0 if both plots are empty to restart history loading
+                self._model.current_dir_idx = 0
+
+            self._view.drawNewPlot(self._model.data_dict)
+            return
+
+        # checks if both plots are empty to decide on autoRange mechanism
+        if not any(self._model.data_dict.values()):
             self._view.view_boxes[side].enableAutoRange()
         # interestingly, if vb1 is loaded first, we only need the else clause. This comes from a quirk in pg: once
         # self.curves['left'].setData(...) in the view, vb1 autoranges bfr the else block here is called,
@@ -279,14 +292,6 @@ class PyPlotController:
         # vb1 doesn't autorange and neither does vb2, hence the if/else block.
         else:
             self._view.view_boxes[side].enableAutoRange('y')
-
-        selected_item = self._view.getSelectedItem(side)
-        
-        if selected_item in self._default_items:
-            self._model.data_dict[side] = None
-            self._view.lines[side].setVisible(False)
-            self._view.drawNewPlot(self._model.data_dict)
-            return
 
         self._model.loadData(side, selected_item)
         self._view.drawNewPlot(self._model.data_dict)
@@ -358,6 +363,7 @@ class PyPlotController:
                 return
 
             # if not all are exhausted, increments the index and calls loadHistoryData on each side
+
             self._model.current_dir_idx += 1
 
             for side in self._view.sides:
