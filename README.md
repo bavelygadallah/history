@@ -10,20 +10,20 @@ A PyQt5 application for visualizing, as well as runtime analyzing, historical de
 
 ## Usage
 ### Command Line
-'''bash
+```bash
 python history_gui.py
-'''
+```
 
 ### Windows Batch File
-'''bash
+```bash
 history_gui.bat
-'''
+```
 
 ## Logo
 Source is AI generated (probably ChatGPT--ask Felipe)
 
 ## Project Structure
-'''
+```
 history_gui/
 ├── history_gui.py       # Main panel application
 ├── README.md            # This file
@@ -33,7 +33,7 @@ history_gui/
     ├── source.jpg       # Original source image for the logo
     ├── hisory_gui.png   # 512x512 production logo
     └── history_gui.ico  # Taskbar icon file
-'''
+```
 
 ## Author
 Bavely Gadallah
