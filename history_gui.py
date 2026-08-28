@@ -1,12 +1,10 @@
-import sys, os
+import sys
 from pathlib import Path
 import pandas as pd
-os.environ["PYQTGRAPH_QT_LIB"] = "PyQt5"
-
 import pyqtgraph as pg
 
-from PyQt5.QtCore import Qt
-from PyQt5.QtWidgets import (
+from pyqtgraph.Qt.QtCore import Qt
+from pyqtgraph.Qt.QtWidgets import (
     QApplication,
     QMainWindow,
     QPushButton,
