@@ -3,8 +3,8 @@ from pathlib import Path
 import pandas as pd
 import pyqtgraph as pg
 
-from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import (
+from PyQt5.QtCore import Qt
+from PyQt5.QtWidgets import (
     QApplication,
     QMainWindow,
     QPushButton,
