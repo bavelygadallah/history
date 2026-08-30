@@ -16,7 +16,7 @@ from pyqtgraph.Qt.QtWidgets import (
 
 WINDOW_SIZE_X = 1000
 WINDOW_SIZE_Y = 600
-DIRECTORY = r"D:\My Drive\DAAD\hiwi\history_gui" # change as needed
+DIRECTORY = r"Y:\project\agkarsch\Electrons_Cala"
 
 class PyPlotWindow(QMainWindow):
     def __init__(self):
@@ -76,7 +76,7 @@ class PyPlotWindow(QMainWindow):
         assert self.p1 is not None
         self.vb1 = self.p1.vb
         assert self.vb1 is not None
-        # assertion is just for Pyrefly
+        # assertion is just for type checker
 
         self.p1.showAxis('right')
         self.p1.setLabel('bottom', 'ShotTime')
