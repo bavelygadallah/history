@@ -5,7 +5,6 @@ A PyQt5 application for visualizing, as well as runtime analyzing, historical de
 ![Image](assets/preview.jpeg)
 
 ## Requirements
-* PyQt5/PyQt6
 * pyqtgraph
 
 ## Usage
