@@ -1,3 +1,3 @@
 @echo off
 call conda activate tango
-python history_gui.py
+pythonw history_gui.py
