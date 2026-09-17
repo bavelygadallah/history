@@ -17,8 +17,8 @@ from pyqtgraph.Qt.QtWidgets import (
 
 WINDOW_SIZE_X = 1000
 WINDOW_SIZE_Y = 600
-# DIRECTORY = r"Y:\project\agkarsch\Electrons_Cala"
-DIRECTORY = r"D:\My Drive\DAAD\hiwi\history_gui"
+DIRECTORY = r"Y:\project\agkarsch\Electrons_Cala"
+# DIRECTORY = r"D:\My Drive\DAAD\hiwi\history_gui"
 
 class PyPlotWindow(QMainWindow):
     def __init__(self):
@@ -85,7 +85,7 @@ class PyPlotWindow(QMainWindow):
         self.p1.setLabel('bottom', 'ShotTime')
         self.p1.addItem(self.left_line)
         self.p1.addItem(self.right_line)
-        
+
         self.vb2 = pg.ViewBox()
         self.p1.scene().addItem(self.vb2)
         self.p1.getAxis('right').linkToView(self.vb2)
