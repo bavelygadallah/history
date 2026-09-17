@@ -1,3 +1,4 @@
+from decimal import DivisionByZero
 import sys
 from pathlib import Path
 import pandas as pd
@@ -16,7 +17,8 @@ from pyqtgraph.Qt.QtWidgets import (
 
 WINDOW_SIZE_X = 1000
 WINDOW_SIZE_Y = 600
-DIRECTORY = r"Y:\project\agkarsch\Electrons_Cala"
+# DIRECTORY = r"Y:\project\agkarsch\Electrons_Cala"
+DIRECTORY = r"D:\My Drive\DAAD\hiwi\history_gui"
 
 class PyPlotWindow(QMainWindow):
     def __init__(self):
@@ -44,9 +46,9 @@ class PyPlotWindow(QMainWindow):
 
         self._top_layout.addWidget(self.dropdown_left, 2)
         self._top_layout.addStretch(1)
-        self._top_layout.addWidget(self.dropdown_right, 2)
-        self._top_layout.addStretch(1)
         self._top_layout.addWidget(self.refresh_button, 1)
+        self._top_layout.addStretch(1)
+        self._top_layout.addWidget(self.dropdown_right, 2)
 
         self._generalLayout.addLayout(self._top_layout)
     
@@ -58,13 +60,16 @@ class PyPlotWindow(QMainWindow):
         return self.dropdown_left.currentText() if side == 'left' else self.dropdown_right.currentText()
 
     def _createPlotWidget(self):
-        self.plot_widget = pg.PlotWidget(axisItems={'bottom': pg.DateAxisItem(orientation='bottom')}) # followup
+        self.plot_widget = pg.PlotWidget(
+            axisItems={'bottom': pg.DateAxisItem(orientation='bottom')},    # followup
+            viewBox=YSyncedViewBox()
+        ) 
         self.plot_widget.showGrid(x=True, y=True)
         self._generalLayout.addWidget(self.plot_widget)
 
         self._legend = self.plot_widget.addLegend()
 
-        # makes vertical lines to highlight end of displayed history data (we add them in controller)
+        # makes vertical lines to highlight end of displayed history data (I add them in controller)
         left_pen = pg.mkPen({'color': 'y', 'width': 1, 'style': Qt.PenStyle.DashLine})
         right_pen = pg.mkPen({'color' : 'r', 'width' : 1, 'style': Qt.PenStyle.DotLine})
         self.left_line = pg.InfiniteLine(pen=left_pen)
@@ -73,19 +78,19 @@ class PyPlotWindow(QMainWindow):
         self.right_line.setVisible(False)
 
         self.p1 = self.plot_widget.plotItem
-        assert self.p1 is not None
         self.vb1 = self.p1.vb
-        assert self.vb1 is not None
-        # assertion is just for type checker
 
         self.p1.showAxis('right')
+        self.p1.getAxis('right').setGrid(False)
         self.p1.setLabel('bottom', 'ShotTime')
         self.p1.addItem(self.left_line)
         self.p1.addItem(self.right_line)
+        
         self.vb2 = pg.ViewBox()
         self.p1.scene().addItem(self.vb2)
         self.p1.getAxis('right').linkToView(self.vb2)
         self.vb2.setXLink(self.vb1)
+        self.vb1._linked_vbs.append(self.vb2)
         
         self._updateResize()
         self.vb1.sigResized.connect(self._updateResize)
@@ -137,6 +142,56 @@ class PyPlotWindow(QMainWindow):
         self.curves[side].setData(data_dict[side]['x_data'].to_numpy(), data_dict[side]['y_data']['data'].to_numpy())
         #.to_numpy() for efficiency
 
+class YSyncedViewBox(pg.ViewBox):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._is_canvas = False
+        self._prev_range = None
+        self._linked_vbs = []
+        self.sigYRangeChanged.connect(self._yChanged)
+
+    def _yChanged(self, emitter, new_range):
+        # sigYRangeChanged loads upon creation of vb; this init y range to compare with later ones
+        if not self._prev_range:
+            self._prev_range = tuple(new_range)
+            return
+        
+        prev_min, prev_max = self._prev_range
+        new_min, new_max = new_range
+        self._prev_range = tuple(new_range)
+
+        prev_height = prev_max - prev_min
+        new_height = new_max - new_min
+
+        if self._is_canvas:
+            scale = new_height / prev_height
+            prev_center = (prev_min + prev_max) / 2
+            new_center = (new_min + new_max) / 2
+            shift_frac = (new_center - prev_center) / prev_height
+
+            for linked_vb in self._linked_vbs:
+                vb_prev_min, vb_prev_max = linked_vb.viewRange()[1]
+                vb_prev_center = (vb_prev_min + vb_prev_max) / 2
+                vb_prev_height = vb_prev_max - vb_prev_min
+
+                vb_new_height = vb_prev_height * scale
+                vb_new_center = vb_prev_center + vb_prev_height * shift_frac
+
+                vb_new_min = vb_new_center - vb_new_height / 2
+                vb_new_max = vb_new_center + vb_new_height / 2
+
+                linked_vb.setYRange(vb_new_min, vb_new_max, padding=0)
+    
+    def mouseDragEvent(self, event, axis=None):
+        self._is_canvas = (axis is None)
+        super().mouseDragEvent(event, axis)
+        self._is_canvas = False
+    
+    def wheelEvent(self, event, axis=None):
+        self._is_canvas = (axis is None)
+        super().wheelEvent(event, axis)
+        self._is_canvas = False
+
 # ---------------- MODEL-------------
 
 def getDatedDirs(dir):
@@ -154,7 +209,7 @@ class PyPlotModel:
         self.data_dict = {'left': None, 'right': None}
         self.possible_y_plots = [
             "Position", 
-            "ExpectedLaserShotNo", 
+            "ExpectedLaserShotNo", # this one has "ShotTime" as "Shot" in 2019
             "actualpressure[bar]", 
             "X", "Y", "Z", "U", "V", "W"
         ]
@@ -219,10 +274,10 @@ class PyPlotModel:
 
             if self.data_dict[side]: # checks if there's data to know whether to go append or only load
                 older_x, older_y = older_data['x_data'], older_data['y_data']['data']
-                current_x, current_y = self.data_dict[side]['x_data'], self.data_dict[side]['y_data']['data'] # type: ignore
+                current_x, current_y = self.data_dict[side]['x_data'], self.data_dict[side]['y_data']['data']
 
-                self.data_dict[side]['x_data'] = pd.concat([older_x, current_x], ignore_index=True) # type: ignore
-                self.data_dict[side]['y_data']['data'] = pd.concat([older_y, current_y], ignore_index=True) # type: ignore
+                self.data_dict[side]['x_data'] = pd.concat([older_x, current_x], ignore_index=True)
+                self.data_dict[side]['y_data']['data'] = pd.concat([older_y, current_y], ignore_index=True)
             else:
                 self.data_dict[side] = older_data
             
@@ -235,15 +290,15 @@ class PyPlotModel:
         
         if self.data_dict[side]:  # checks if data dict is populated, otherwise refresh populates
             new_x, new_y = new_data['x_data'], new_data['y_data']['data']
-            current_x, current_y = self.data_dict[side]['x_data'], self.data_dict[side]['y_data']['data']   # type: ignore
+            current_x, current_y = self.data_dict[side]['x_data'], self.data_dict[side]['y_data']['data']
 
             current_max_time = current_x.max()
             mask = new_x > current_max_time
             
-            new_x, new_y = new_x[mask], new_y[mask] # type: ignore
+            new_x, new_y = new_x[mask], new_y[mask]
 
-            self.data_dict[side]['x_data'] = pd.concat([current_x, new_x], ignore_index=True)   # type: ignore
-            self.data_dict[side]['y_data']['data'] = pd.concat([current_y, new_y], ignore_index=True)   # type: ignore
+            self.data_dict[side]['x_data'] = pd.concat([current_x, new_x], ignore_index=True)  
+            self.data_dict[side]['y_data']['data'] = pd.concat([current_y, new_y], ignore_index=True)
         else:
             self.data_dict[side] = new_data
 
@@ -371,7 +426,6 @@ class PyPlotController:
                     self._model.loadHistoryData(side, selected_item, self._model.current_dir_idx)
 
         self._view.updatePlot(self._model.data_dict)
-
         
 def main():
     pyplotApp = QApplication([])
@@ -380,6 +434,5 @@ def main():
     controller = PyPlotController(model=PyPlotModel(), view=pyplotWindow)   # saves to a variable for garbage collector
     sys.exit(pyplotApp.exec())
     
-
 if __name__ == "__main__":
     main()
