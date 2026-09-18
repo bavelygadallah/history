@@ -52,8 +52,8 @@ class PyPlotWindow(QMainWindow):
         self._generalLayout.addLayout(self._top_layout)
     
     def setDropdownItems(self, items):
-        self.dropdown_left.addItems(["-- Select Left Data --"] + items)
-        self.dropdown_right.addItems(["-- Select Right Data --"] + items)
+        self.dropdown_left.addItems(["-- Select/Remove Left Data --"] + items)
+        self.dropdown_right.addItems(["-- Select/Remove Right Data --"] + items)
     
     def getSelectedItem(self, side):
         return self.dropdown_left.currentText() if side == 'left' else self.dropdown_right.currentText()
@@ -91,6 +91,8 @@ class PyPlotWindow(QMainWindow):
         self.vb2.setXLink(self.vb1)
         self.vb1._linked_vbs.append(self.vb2)
         
+        self.vb1.setAutoVisible(y=True)
+        self.vb2.setAutoVisible(y=True)
         self._updateResize()
         self.vb1.sigResized.connect(self._updateResize)
 
@@ -315,7 +317,7 @@ class PyPlotController:
         self._view = view
 
         # selecting default item erases data
-        self._default_items = ['-- Select Left Data --', '-- Select Right Data --']
+        self._default_items = ['-- Select/Remove Left Data --', '-- Select/Remove Right Data --']
 
         self._load_history_connected = True
         self._view.setDropdownItems(self._model.dropdown_items)
@@ -323,12 +325,12 @@ class PyPlotController:
 
     def _connectSignalsAndSlots(self):
         # changed textActivated to activated for compatability with pyqt5
-        self._view.dropdown_left.activated.connect(lambda : self._loadPlot('left'))
-        self._view.dropdown_right.activated.connect(lambda : self._loadPlot('right'))
-        self._view.refresh_button.clicked.connect(self._refreshPlot)
-        self._view.plot_widget.sigXRangeChanged.connect(self._loadHistoryPlot)
+        self._view.dropdown_left.activated.connect(lambda : self._execLoad('left'))
+        self._view.dropdown_right.activated.connect(lambda : self._execLoad('right'))
+        self._view.refresh_button.clicked.connect(self._execRefresh)
+        self._view.plot_widget.sigXRangeChanged.connect(self._execLoadHistory)
     
-    def _loadPlot(self, side):
+    def _execLoad(self, side):
         selected_item = self._view.getSelectedItem(side)
 
         # checks if default item is chosen to clear plot
@@ -354,7 +356,7 @@ class PyPlotController:
         self._view.drawNewPlot(self._model.data_dict)
 
         side_oldest_x = self._model.data_dict[side]['x_data'].min()
-        # checks if data is exhausted to show vertical line and disconnect _loadHistoryPlot
+        # checks if data is exhausted to show vertical line and disconnect _execLoadHistory
         self._isExhausted(self._model.current_dir_idx >= len(sorted_dated_dirs) - 1, side, side_oldest_x)
 
     def _isExhausted(self, boolean, side, minimum):
@@ -363,17 +365,17 @@ class PyPlotController:
             self._view.lines[side].setVisible(True)
             
             if self._load_history_connected:
-                self._view.plot_widget.sigXRangeChanged.disconnect(self._loadHistoryPlot)
+                self._view.plot_widget.sigXRangeChanged.disconnect(self._execLoadHistory)
                 self._load_history_connected = False
         else:
             self._view.lines[side].setVisible(False)
             if not self._load_history_connected:    # not really needed but leave it for future changes
-                self._view.plot_widget.sigXRangeChanged.connect(self._loadHistoryPlot)
+                self._view.plot_widget.sigXRangeChanged.connect(self._execLoadHistory)
                 self._load_history_connected = True
             
         return boolean
         
-    def _refreshPlot(self):
+    def _execRefresh(self):
         for side in ['left', 'right']:
             selected_item = self._view.getSelectedItem(side)
             
@@ -385,8 +387,7 @@ class PyPlotController:
         self._view.drawNewPlot(self._model.data_dict)
         print("Refreshsed")
     
-    def _loadHistoryPlot(self, emitter, x_range): # sigXRangeChanged signal object passes the emitter
-        # object as a first arg to the list of connected funcs and the x_range as second
+    def _execLoadHistory(self, emitter, x_range): 
         x_min, x_max = x_range
 
         if not any(self._model.data_dict.values()): # if both sides are None returns
@@ -401,7 +402,7 @@ class PyPlotController:
         oldest_x = min(mins)
         midnight_min = pd.to_datetime(oldest_x, unit='s').normalize()
 
-        # make the mask on the prev day's date later
+        # TODO: make the mask on the prev day's date later
         x_min_dt = pd.to_datetime(x_min, unit='s')
 
         if x_min_dt < midnight_min:
