@@ -1,6 +1,7 @@
 import sys
 from pathlib import Path
 import pandas as pd
+import numpy as np
 import pyqtgraph as pg
 
 from pyqtgraph.Qt.QtCore import Qt
@@ -123,7 +124,8 @@ class PyPlotWindow(QMainWindow):
             'right' : self.right_line
         }
 
-    def _updateResize(self): # aligns vb2 to vb1's borders upon instantiation and resizing
+    def _updateResize(self):
+        # aligns vb2 to vb1's borders upon instantiation and resizing
         self.vb2.setGeometry(self.vb1.sceneBoundingRect())
         self.vb2.linkedViewChanged(self.vb1, self.vb2.XAxis)    # usual practice in pg for sync.
     
@@ -131,10 +133,12 @@ class PyPlotWindow(QMainWindow):
         self._legend.clear()
 
         for side in self.sides:
-            if data_dict[side]: # makes sure the data isn't None, wipes the screen
+            if data_dict[side]:
+                # makes sure the data isn't None, else wipes the screen
                 self._setPlotData(side, data_dict)
-                self.p1.setLabel(side, data_dict[side]['y_data']['name'])
-                self._legend.addItem(self.curves[side], name=data_dict[side]['y_data']['name'])
+                y_name = data_dict[side]['y_name']
+                self.p1.setLabel(side, y_name)
+                self._legend.addItem(self.curves[side], name=y_name)
             else:
                 self.curves[side].clear()
                 self.p1.setLabel(side, '') 
@@ -146,8 +150,10 @@ class PyPlotWindow(QMainWindow):
                 self._setPlotData(side, data_dict)
 
     def _setPlotData(self, side, data_dict):
-        self.curves[side].setData(data_dict[side]['x_data'].to_numpy(), data_dict[side]['y_data']['data'].to_numpy())
-        #.to_numpy() for efficiency
+        full_x = np.concatenate(data_dict[side]['x_list'])
+        full_y = np.concatenate(data_dict[side]['y_list'])
+
+        self.curves[side].setData(full_x, full_y)
 
 class YSyncedViewBox(pg.ViewBox):
     def __init__(self, *args, **kwargs):
@@ -241,6 +247,8 @@ class PyPlotModel:
 
     def _fetchData(self, path, y_name):
         df = pd.read_csv(path, sep='\t', comment='#')
+        x_data = pd.to_datetime(df['ShotTime']).dt.tz_localize('Europe/Berlin').astype('int64').to_numpy() / 1e9
+
         # X, Y and Z values are saved in .txt wrongly.
         if y_name in ["X", "Y", "Z"]:
             swapped_name = {
@@ -248,20 +256,19 @@ class PyPlotModel:
                 "Y": "X",
                 "Z": "Y"
             }[y_name]
-            
-            return {
-                'x_data': pd.to_datetime(df['ShotTime']).dt.tz_localize('Europe/Berlin').astype('int64') / 1e9,
-                'y_data': {'name': y_name, 'data': df[swapped_name]}
-            }
+            y_data = df[swapped_name].to_numpy()
         else:
-            return {
-                'x_data': pd.to_datetime(df['ShotTime']).dt.tz_localize('Europe/Berlin').astype('int64') / 1e9,
-                'y_data': {'name': y_name, 'data': df[y_name]}
-            }
+            y_data = df[y_name]
+            
+        return {
+            'x_data': x_data,
+            'y_data': y_data,
+            'y_name': y_name
+        }
     
     def loadData(self, side, selected_item):
         self.data_dict[side] = None # clears data upon new loading: necessary so that 
-        # loadHistoryData knows whether to append or load new data based on this
+                                    # loadHistoryData knows whether to append or load new data based on this
 
         loading_idx = 0
         while loading_idx <= self.current_dir_idx:
@@ -273,41 +280,54 @@ class PyPlotModel:
         older_dir = sorted_dated_dirs[idx]    
         older_path = older_dir / original_path.parent.name / original_path.name
 
-        if older_path.exists(): # makes sure path exists even if dir is not oldest (some days camera is not recorded)
+        if older_path.exists():
+            # makes sure path exists even if dir is not oldest (some days camera is not recorded)
             older_data = self._fetchData(
                 older_path,
                 self._data_sources[selected_item]['y_name']
             )
 
-            if self.data_dict[side]: # checks if there's data to know whether to go append or only load
-                older_x, older_y = older_data['x_data'], older_data['y_data']['data']
-                current_x, current_y = self.data_dict[side]['x_data'], self.data_dict[side]['y_data']['data']
+            older_x, older_y = older_data['x_data'], older_data['y_data']
 
-                self.data_dict[side]['x_data'] = pd.concat([older_x, current_x], ignore_index=True)
-                self.data_dict[side]['y_data']['data'] = pd.concat([older_y, current_y], ignore_index=True)
+            if self.data_dict[side]:
+                # checks if there's data to know whether to go append or only load
+                self.data_dict[side]['x_list'].insert(0, older_x)
+                self.data_dict[side]['y_list'].insert(0, older_y)
+                self.data_dict[side]['min_x'] = older_x.min()
             else:
-                self.data_dict[side] = older_data
+                self.data_dict[side] = {
+                    'x_list': [older_x],
+                    'y_list': [older_y],
+                    'min_x': older_x.min(),
+                    'y_name': older_data['y_name']
+                }
             
-
     def refreshData(self, side, selected_item):
         new_data = self._fetchData(
             self._data_sources[selected_item]['path'],
             self._data_sources[selected_item]['y_name']
         )
         
-        if self.data_dict[side]:  # checks if data dict is populated, otherwise refresh populates
-            new_x, new_y = new_data['x_data'], new_data['y_data']['data']
-            current_x, current_y = self.data_dict[side]['x_data'], self.data_dict[side]['y_data']['data']
+        if self.data_dict[side]:
+            # checks if data dict is populated, otherwise refresh populates
+            new_x, new_y = new_data['x_data'], new_data['y_data']
 
-            current_max_time = current_x.max()
-            mask = new_x > current_max_time
+            current_x_full = np.concatenate(self.data_dict[side]['x_list'])
+            current_max_time = current_x_full.max()
             
+            mask = new_x > current_max_time
             new_x, new_y = new_x[mask], new_y[mask]
 
-            self.data_dict[side]['x_data'] = pd.concat([current_x, new_x], ignore_index=True)  
-            self.data_dict[side]['y_data']['data'] = pd.concat([current_y, new_y], ignore_index=True)
+            if len(new_x) > 0:
+                self.data_dict[side]['x_list'].append(new_x)
+                self.data_dict[side]['y_list'].append(new_y)
         else:
-            self.data_dict[side] = new_data
+            self.data_dict[side] =  {
+                'x_list': [new_x],
+                'y_list': [new_y],
+                'min_x': new_x.min(),
+                'y_name': new_data['y_name']
+            }
 
 # --------------Controller------------
 
@@ -325,37 +345,37 @@ class PyPlotController:
 
     def _connectSignalsAndSlots(self):
         # changed textActivated to activated for compatability with pyqt5
-        self._view.dropdown_left.activated.connect(lambda : self._execLoad('left'))
-        self._view.dropdown_right.activated.connect(lambda : self._execLoad('right'))
+        self._view.dropdown_left.activated.connect(lambda : self._execLoadNew('left'))
+        self._view.dropdown_right.activated.connect(lambda : self._execLoadNew('right'))
         self._view.refresh_button.clicked.connect(self._execRefresh)
         self._view.plot_widget.sigXRangeChanged.connect(self._execLoadHistory)
     
-    def _execLoad(self, side):
+    def _execLoadNew(self, side):
         selected_item = self._view.getSelectedItem(side)
 
-        # checks if default item is chosen to clear plot
         if selected_item in self._default_items:
+            # checks if default item is chosen to clear plot
             self._model.data_dict[side] = None
             self._view.lines[side].setVisible(False)
 
             self._view.drawNewPlot(self._model.data_dict)
             return
 
-        # checks if both plots are empty to decide on autoRange, as well as data-loading, mechanisms
         if not any(self._model.data_dict.values()): 
+            # checks if both plots are empty to decide on autoRange, as well as data-loading, mechanisms
             self._model.current_dir_idx = 0
             self._view.view_boxes[side].enableAutoRange()
-        # interestingly, if vb1 is loaded first, we only need the else clause. This comes from a quirk in pg: once
-        # self.curves['left'].setData(...) in the view, vb1 autoranges bfr the else block here is called,
-        # and since vb2's x-axis is linked to vb1's, it follows suit. On the contrary, if vb2 is loaded first,
-        # vb1 doesn't autorange and neither does vb2, hence the if/else block.
+            # interestingly, if vb1 is loaded first, we only need the else clause. This comes from a quirk in pg: once
+            # self.curves['left'].setData(...) in the view, vb1 autoranges bfr the else block here is called,
+            # and since vb2's x-axis is linked to vb1's, it follows suit. On the contrary, if vb2 is loaded first,
+            # vb1 doesn't autorange and neither does vb2, hence the if/else block.
         else:
             self._view.view_boxes[side].enableAutoRange('y')
 
         self._model.loadData(side, selected_item)
         self._view.drawNewPlot(self._model.data_dict)
 
-        side_oldest_x = self._model.data_dict[side]['x_data'].min()
+        side_oldest_x = self._model.data_dict[side]['min_x']
         # checks if data is exhausted to show vertical line and disconnect _execLoadHistory
         self._isExhausted(self._model.current_dir_idx >= len(sorted_dated_dirs) - 1, side, side_oldest_x)
 
@@ -390,14 +410,15 @@ class PyPlotController:
     def _execLoadHistory(self, emitter, x_range): 
         x_min, x_max = x_range
 
-        if not any(self._model.data_dict.values()): # if both sides are None returns
+        if not any(self._model.data_dict.values()):
+            # if both sides are None returns
             return
 
         # calculates oldest x value in data_dict and compares to x_min to know whether to load history data or not
         mins = []
         for side in self._view.sides:
             if self._model.data_dict[side]:
-                mins.append(self._model.data_dict[side]['x_data'].min())
+                mins.append(self._model.data_dict[side]['min_x'])
         
         oldest_x = min(mins)
         midnight_min = pd.to_datetime(oldest_x, unit='s').normalize()
@@ -411,7 +432,7 @@ class PyPlotController:
             is_finished = []
             for side in self._view.sides:
                 if self._model.data_dict[side]:
-                    side_oldest_x = self._model.data_dict[side]['x_data'].min()
+                    side_oldest_x = self._model.data_dict[side]['min_x']
                     is_finished.append(self._isExhausted(
                         self._model.current_dir_idx >= len(sorted_dated_dirs) - 1, 
                         side, side_oldest_x
