@@ -17,8 +17,8 @@ from pyqtgraph.Qt.QtWidgets import (
 
 WINDOW_SIZE_X = 1000
 WINDOW_SIZE_Y = 600
-# DIRECTORY = r"Y:\project\agkarsch\Electrons_Cala"
-DIRECTORY = r"D:\My Drive\DAAD\hiwi\history_gui"
+DIRECTORY = r"Y:\project\agkarsch\Electrons_Cala"
+# DIRECTORY = r"D:\My Drive\DAAD\hiwi\history_gui"
 
 class PyPlotWindow(QMainWindow):
     def __init__(self):
