@@ -16,8 +16,8 @@ from pyqtgraph.Qt.QtWidgets import (
 
 WINDOW_SIZE_X = 1000
 WINDOW_SIZE_Y = 600
-DIRECTORY = r"Y:\project\agkarsch\Electrons_Cala"
-# DIRECTORY = r"D:\My Drive\DAAD\hiwi\history_gui"
+# DIRECTORY = r"Y:\project\agkarsch\Electrons_Cala"
+DIRECTORY = r"D:\My Drive\DAAD\hiwi\history_gui"
 
 class PyPlotWindow(QMainWindow):
     def __init__(self):
@@ -95,8 +95,14 @@ class PyPlotWindow(QMainWindow):
         self.vb1.sigResized.connect(self._updateResize)
 
         # used PlotDataItem instead of plot() for efficient plotting with setData()
-        self.curve1 = pg.PlotDataItem(pen=None, symbol='o', symbolPen='y', symbolSize=5, symbolBrush='y')
-        self.curve2 = pg.PlotDataItem(pen=None, symbol='o', symbolPen='r', symbolSize=5, symbolBrush='r')
+        self.curve1 = pg.PlotDataItem(
+            pen=None, symbol='o', symbolPen='y', symbolSize=5, symbolBrush='y',
+            autoDownsample=True
+        )
+        self.curve2 = pg.PlotDataItem(
+            pen=None, symbol='o', symbolPen='r', symbolSize=5, symbolBrush='r',
+            autoDownsample=True
+        )
         self.p1.addItem(self.curve1)
         self.vb2.addItem(self.curve2)
 
@@ -125,12 +131,12 @@ class PyPlotWindow(QMainWindow):
         for side in self.sides:
             if data_dict[side]: # makes sure the data isn't None, wipes the screen
                 self._setPlotData(side, data_dict)
-                self.p1.setLabel(side, data_dict[side]['y_data']['name'])   # type: ignore
+                self.p1.setLabel(side, data_dict[side]['y_data']['name'])
                 self._legend.addItem(self.curves[side], name=data_dict[side]['y_data']['name'])
             else:
                 self.curves[side].clear()
-                self.p1.setLabel(side, '')  #type: ignore
-                # the reason it wipes the screen explicitly is to make selecting 'default' item clear the screen
+                self.p1.setLabel(side, '') 
+                # the reason I wipe the screen explicitly is to make selecting 'default' item clear the screen
 
     def updatePlot(self, data_dict):
         for side in self.sides:
@@ -330,14 +336,12 @@ class PyPlotController:
             self._model.data_dict[side] = None
             self._view.lines[side].setVisible(False)
 
-            if not any(self._model.data_dict.values()): # sets index to 0 if both plots are empty
-                self._model.current_dir_idx = 0
-
             self._view.drawNewPlot(self._model.data_dict)
             return
 
-        # checks if both plots are empty to decide on autoRange mechanism
-        if not any(self._model.data_dict.values()):
+        # checks if both plots are empty to decide on autoRange, as well as data-loading, mechanisms
+        if not any(self._model.data_dict.values()): 
+            self._model.current_dir_idx = 0
             self._view.view_boxes[side].enableAutoRange()
         # interestingly, if vb1 is loaded first, we only need the else clause. This comes from a quirk in pg: once
         # self.curves['left'].setData(...) in the view, vb1 autoranges bfr the else block here is called,
