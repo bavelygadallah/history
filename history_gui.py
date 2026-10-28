@@ -13,12 +13,13 @@ from pyqtgraph.Qt.QtWidgets import (
     QVBoxLayout,
     QComboBox,
     QWidget,
+    QMessageBox
 )
 
 WINDOW_SIZE_X = 1000
 WINDOW_SIZE_Y = 600
-DIRECTORY = r"Y:\project\agkarsch\Electrons_Cala"
-# DIRECTORY = r"D:\My Drive\DAAD\hiwi\history_gui"
+# DIRECTORY = r"Y:\project\agkarsch\Electrons_Cala"
+DIRECTORY = r"D:\My Drive\MSc\hiwi\history_gui"
 
 class PyPlotWindow(QMainWindow):
     def __init__(self):
@@ -41,12 +42,14 @@ class PyPlotWindow(QMainWindow):
         self._top_layout = QHBoxLayout()
 
         self.refresh_button = QPushButton("Refresh")
+        self.print_button = QPushButton("Print")
         self.dropdown_left = QComboBox()
         self.dropdown_right = QComboBox()
 
         self._top_layout.addWidget(self.dropdown_left, 2)
         self._top_layout.addStretch(1)
         self._top_layout.addWidget(self.refresh_button, 1)
+        self._top_layout.addWidget(self.print_button, 1)
         self._top_layout.addStretch(1)
         self._top_layout.addWidget(self.dropdown_right, 2)
 
@@ -348,6 +351,7 @@ class PyPlotController:
         self._view.dropdown_left.activated.connect(lambda : self._execLoadNew('left'))
         self._view.dropdown_right.activated.connect(lambda : self._execLoadNew('right'))
         self._view.refresh_button.clicked.connect(self._execRefresh)
+        self._view.print_button.clicked.connect(self._takeScreenshot)
         self._view.plot_widget.sigXRangeChanged.connect(self._execLoadHistory)
     
     def _execLoadNew(self, side):
@@ -451,6 +455,36 @@ class PyPlotController:
                     self._model.loadHistoryData(side, selected_item, self._model.current_dir_idx)
 
         self._view.updatePlot(self._model.data_dict)
+
+    def _takeScreenshot(self):
+        current_date = sorted_dated_dirs[0].name
+        gui_name = "history_gui" 
+
+        try:
+            save_dir = Path(DIRECTORY) / current_date / "gui_screenshots" / gui_name
+            save_dir.mkdir(parents=True, exist_ok=True) 
+
+            timestamp = pd.Timestamp.now().strftime("%Y%m%d_%H%M%S")
+            filename = f"screenshot_{timestamp}.png"
+            filepath = str(save_dir / filename)
+
+            window_image = self._view.grab()
+
+            clipboard = QApplication.clipboard()
+            clipboard.setPixmap(window_image)
+            window_image.save(filepath, "PNG")
+
+            QMessageBox.information(
+                self._view, 
+                "Screenshot Saved", 
+                f"Image copied to clipboard and saved to:\n.../{current_date}/.../{filename}"
+            )
+        except Exception as e:
+            QMessageBox.warning(
+                self._view,
+                "Error",
+                f"Could not save the screenshot!\nError: {e}"
+            )
         
 def main():
     pyplotApp = QApplication([])
