@@ -163,13 +163,13 @@ class PyPlotWindow(QMainWindow):
         # used PlotDataItem instead of plot() for efficient plotting with setData()
         self.curve1 = pg.PlotDataItem(
             pen=None, symbol='o', symbolPen=None, symbolSize=5, symbolBrush='y',
-            clipToView=True, dynamicRangeLimit=None
+            clipToView=True, dynamicRangeLimit=None, autoDownsample=True
         )
         self.curve2 = pg.PlotDataItem(
             pen=None, symbol='o', symbolPen=None, symbolSize=5, symbolBrush='r',
-            clipToView=True, dynamicRangeLimit=None
+            clipToView=True, dynamicRangeLimit=None, autoDownsample=True
         )
-        self.p1.addItem(self.curve1)
+        self.vb1.addItem(self.curve1)
         self.vb2.addItem(self.curve2)
 
         # makes a dictionary of curves, lines etc for easier access in other classes
@@ -189,10 +189,10 @@ class PyPlotWindow(QMainWindow):
 
     def fitX(self):
         # one-shot X fit to the union of both curves (vb2 follows via the X-link); Y auto-range modes untouched
-        bounds = [c.dataBounds(0) for c in self.curves.values()]
-        bounds = [b for b in bounds if b[0] is not None]
+        bounds = [curve.getOriginalDataset()[0] for curve in self.curves.values()]
+        bounds = [bound for bound in bounds if bound is not None and len(bound)]
         if bounds:
-            self.vb1.setXRange(min(b[0] for b in bounds), max(b[1] for b in bounds))
+            self.vb1.setXRange(min(bound.min() for bound in bounds), max(bound.max() for bound in bounds))
 
     def _autoBtnClicked(self):
         self.fitX()
@@ -274,7 +274,7 @@ class PyPlotModel:
         df = pd.read_csv(path, sep='\t', comment='#')
         # Handle 2019 legacy files where 'ShotTime' was named 'Shot'
         time_col = 'ShotTime' if 'ShotTime' in df.columns else 'Shot'
-        if time_col not in df.columns or pd.api.types.is_numeric_dtype(df[time_col]):
+        if time_col not in df.columns or y_name not in df.columns or pd.api.types.is_numeric_dtype(df[time_col]):
             # no usable timestamps (no time column, or only numbers like 20221122) -> treat like an empty file
             return {'x_data': np.array([]), 'y_data': np.array([]), 'y_name': y_name}
         x_data = pd.to_datetime(df[time_col].str.replace('_', ' ')).dt.tz_localize('Europe/Berlin').astype('int64').to_numpy() / 1e9
@@ -404,7 +404,8 @@ class PyPlotController:
             self._view.drawNewPlot(self._model.data_dict)
             return
 
-        if not any(self._model.data_dict.values()): 
+        was_empty = not any(self._model.data_dict.values()) # Added to fix bug introduced by autDownSample in view
+        if was_empty:
             # checks if both plots are empty to decide on autoRange, as well as data-loading, mechanisms
             self._model.current_dir_idx = 0
             self._view.view_boxes[side].enableAutoRange()
@@ -425,6 +426,8 @@ class PyPlotController:
             for idx in range(prev_idx + 1, self._model.current_dir_idx + 1):
                 self._model.loadHistoryData(other, other_item, idx)
         self._view.drawNewPlot(self._model.data_dict)
+        if was_empty:
+            self._view.fitX()
 
         is_at_end = self._model.current_dir_idx >= len(sorted_dated_dirs) - 1
         for s in self._view.sides:
