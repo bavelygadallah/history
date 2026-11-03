@@ -163,11 +163,11 @@ class PyPlotWindow(QMainWindow):
         # used PlotDataItem instead of plot() for efficient plotting with setData()
         self.curve1 = pg.PlotDataItem(
             pen=None, symbol='o', symbolPen=None, symbolSize=5, symbolBrush='y',
-            clipToView=True
+            clipToView=True, dynamicRangeLimit=None
         )
         self.curve2 = pg.PlotDataItem(
             pen=None, symbol='o', symbolPen=None, symbolSize=5, symbolBrush='r',
-            clipToView=True
+            clipToView=True, dynamicRangeLimit=None
         )
         self.p1.addItem(self.curve1)
         self.vb2.addItem(self.curve2)
