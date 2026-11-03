@@ -413,12 +413,23 @@ class PyPlotController:
         else:
             self._view.view_boxes[side].enableAutoRange('y')
 
+        prev_idx = self._model.current_dir_idx
         self._model.loadData(side, selected_item)
+
+        # backfill the other side for any dirs the new side skipped past in case new side had missing dates
+        other = 'right' if side == 'left' else 'left'
+        if self._model.data_dict[other]:
+            other_item = self._view.getSelectedItem(other)
+            for idx in range(prev_idx + 1, self._model.current_dir_idx + 1):
+                self._model.loadHistoryData(other, other_item, idx)
+
         self._view.drawNewPlot(self._model.data_dict)
 
-        side_oldest_x = self._model.data_dict[side]['min_x']
-        # checks if data is exhausted to show vertical line and disconnect _execLoadHistory
-        self._isExhausted(self._model.current_dir_idx >= len(sorted_dated_dirs) - 1, side, side_oldest_x)
+        is_at_end = self._model.current_dir_idx >= len(sorted_dated_dirs) - 1
+        side_oldest_x = self._model.data_dict[s]['min_x']
+        for s in self._view.sides:
+            if self._model.data_dict[s]:
+                self._isExhausted(is_at_end, s, side_oldest_x)
 
     def _isExhausted(self, boolean, side, minimum):
         if boolean:
