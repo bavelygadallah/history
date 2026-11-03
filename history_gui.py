@@ -274,7 +274,10 @@ class PyPlotModel:
         df = pd.read_csv(path, sep='\t', comment='#')
         # Handle 2019 legacy files where 'ShotTime' was named 'Shot'
         time_col = 'ShotTime' if 'ShotTime' in df.columns else 'Shot'
-        x_data = pd.to_datetime(df[time_col]).dt.tz_localize('Europe/Berlin').astype('int64').to_numpy() / 1e9
+        if time_col not in df.columns or pd.api.types.is_numeric_dtype(df[time_col]):
+            # no usable timestamps (no time column, or only numbers like 20221122) -> treat like an empty file
+            return {'x_data': np.array([]), 'y_data': np.array([]), 'y_name': y_name}
+        x_data = pd.to_datetime(df[time_col].str.replace('_', ' ')).dt.tz_localize('Europe/Berlin').astype('int64').to_numpy() / 1e9
 
         # X, Y and Z values are saved in .txt wrongly.
         if y_name in ["X", "Y", "Z"]:
@@ -398,7 +401,6 @@ class PyPlotController:
             # checks if default item is chosen to clear plot
             self._model.data_dict[side] = None
             self._view.lines[side].setVisible(False)
-
             self._view.drawNewPlot(self._model.data_dict)
             return
 
@@ -422,14 +424,12 @@ class PyPlotController:
             other_item = self._view.getSelectedItem(other)
             for idx in range(prev_idx + 1, self._model.current_dir_idx + 1):
                 self._model.loadHistoryData(other, other_item, idx)
-
         self._view.drawNewPlot(self._model.data_dict)
 
         is_at_end = self._model.current_dir_idx >= len(sorted_dated_dirs) - 1
-        side_oldest_x = self._model.data_dict[s]['min_x']
         for s in self._view.sides:
             if self._model.data_dict[s]:
-                self._isExhausted(is_at_end, s, side_oldest_x)
+                self._isExhausted(is_at_end, s, self._model.data_dict[s]['min_x'])
 
     def _isExhausted(self, boolean, side, minimum):
         if boolean:
@@ -500,50 +500,6 @@ class PyPlotController:
                 if self._model.data_dict[side]:
                     side_oldest_x = self._model.data_dict[side]['min_x']
                     self._isExhausted(is_at_end, side, side_oldest_x)
-    
-    # def _execLoadHistory(self, emitter, x_range): 
-    #     x_min, x_max = x_range
-
-    #     if not any(self._model.data_dict.values()):
-    #         # if both sides are None returns
-    #         return
-
-    #     # calculates oldest x value in data_dict and compares to x_min to know whether to load history data or not
-    #     mins = []
-    #     for side in self._view.sides:
-    #         if self._model.data_dict[side]:
-    #             mins.append(self._model.data_dict[side]['min_x'])
-        
-    #     oldest_x = min(mins)
-    #     midnight_min = pd.to_datetime(oldest_x, unit='s').normalize()
-
-    #     # TODO: make the mask on the prev day's date later
-    #     x_min_dt = pd.to_datetime(x_min, unit='s')
-
-    #     if x_min_dt < midnight_min:
-    #         # does is_exhausted on each side and returns if both are true. While both sides
-    #         # share the same index, is_exhausted should be called twice to draw both lines
-    #         is_finished = []
-    #         for side in self._view.sides:
-    #             if self._model.data_dict[side]:
-    #                 side_oldest_x = self._model.data_dict[side]['min_x']
-    #                 is_finished.append(self._isExhausted(
-    #                     self._model.current_dir_idx >= len(sorted_dated_dirs) - 1, 
-    #                     side, side_oldest_x
-    #                 ))
-
-    #         if all(is_finished):
-    #             return
-
-    #         # if not all are exhausted, increments the index and calls loadHistoryData on each side
-    #         self._model.current_dir_idx += 1
-
-    #         for side in self._view.sides:
-    #             if self._model.data_dict[side]:
-    #                 selected_item = self._view.getSelectedItem(side)
-    #                 self._model.loadHistoryData(side, selected_item, self._model.current_dir_idx)
-
-    #         self._view.updatePlot(self._model.data_dict)
 
     def _takeScreenshot(self):
         current_date = sorted_dated_dirs[0].name
