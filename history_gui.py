@@ -186,16 +186,16 @@ class PyPlotWindow(QMainWindow):
             'left' : self.left_line,
             'right' : self.right_line
         }
-        
+
+    def fitX(self):
+        # one-shot X fit to the union of both curves (vb2 follows via the X-link); Y auto-range modes untouched
+        bounds = [c.dataBounds(0) for c in self.curves.values()]
+        bounds = [b for b in bounds if b[0] is not None]
+        if bounds:
+            self.vb1.setXRange(min(b[0] for b in bounds), max(b[1] for b in bounds))
+
     def _autoBtnClicked(self):
-        # Fit both ViewBoxes to their currently loaded data once, then release X-autoRange
-        self.vb1.autoRange()
-        self.vb2.autoRange()
-        # Disable ONLY X auto-range (prevents infinite history loading loop)
-        self.vb1.disableAutoRange(axis=pg.ViewBox.XAxis)
-        self.vb2.disableAutoRange(axis=pg.ViewBox.XAxis)
-        # Keep Y auto-range ENABLED so both Y-axes resize automatically as you pan/load backwards
-        # Remember .autoRange() is one-shot, not a mode, so we have to enable Y below.
+        self.fitX()
         self.vb1.enableAutoRange(axis=pg.ViewBox.YAxis)
         self.vb2.enableAutoRange(axis=pg.ViewBox.YAxis)
 
@@ -457,6 +457,7 @@ class PyPlotController:
             self._model.refreshData(side, selected_item)
 
         self._view.updatePlot(self._model.data_dict)
+        self._view.fitX()
         print("Refreshsed")
 
     def _execLoadHistory(self, emitter, x_range): 
