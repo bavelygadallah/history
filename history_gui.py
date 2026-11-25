@@ -300,9 +300,9 @@ class PyPlotModel:
         self.data_dict[side] = None # clears data upon new loading: necessary so that 
                                     # loadHistoryData knows whether to append or load new data based on this
         loading_idx = 0
-        # Load up to current_dir_idx, and if the device wasn't recorded in 0..current_dir_idx,
+        # Load up to current_dir_idx, and if the device wasn't recorded in current_dir_idx,
         # keep searching older directories until we find its first recorded file.
-        # Fixes bug of file not recorded (or recorded empty) in one experiment date
+        # Fixes bug where file not recorded (or recorded empty) in one experiment date
         while loading_idx < len(sorted_dated_dirs):
             self.loadHistoryData(side, selected_item, loading_idx)
             if loading_idx >= self.current_dir_idx and self.data_dict[side] is not None:
@@ -398,7 +398,7 @@ class PyPlotController:
             self._view.drawNewPlot(self._model.data_dict)
             return
 
-        was_empty = not any(self._model.data_dict.values()) # Added to fix bug introduced by autDownSample in view
+        was_empty = not any(self._model.data_dict.values()) 
         if was_empty:
             # checks if both plots are empty to decide on autoRange, as well as data-loading, mechanisms
             self._model.current_dir_idx = 0
@@ -409,7 +409,6 @@ class PyPlotController:
             # vb1 doesn't autorange and neither does vb2, hence the if/else block.
         else:
             self._view.view_boxes[side].enableAutoRange('y')
-
         prev_idx = self._model.current_dir_idx
         self._model.loadData(side, selected_item)
 
@@ -420,7 +419,8 @@ class PyPlotController:
             for idx in range(prev_idx + 1, self._model.current_dir_idx + 1):
                 self._model.loadHistoryData(other, other_item, idx)
         self._view.drawNewPlot(self._model.data_dict)
-        if was_empty:
+
+        if was_empty:   # Added to fix bug introduced by autDownSample in view
             self._view.fitX()
 
         is_at_end = self._model.current_dir_idx >= len(sorted_dated_dirs) - 1
@@ -472,7 +472,8 @@ class PyPlotController:
         if x_min < current_dir_midnight:
             any_data_loaded = False
             # Step backward through directories while view is left of directory midnight
-            # OR until at least one plotted device finds a non-empty file across a multi-day gap
+            # OR until at least one plotted device finds a non-empty file across a multi-day gap; again, 
+            # against bug where file not recorded for a day or more.
             while (
                 self._model.current_dir_idx < len(sorted_dated_dirs) - 1
                 and (x_min < self._model.getDirMidnightEpoch(self._model.current_dir_idx) or not any_data_loaded)
