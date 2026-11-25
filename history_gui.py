@@ -195,9 +195,8 @@ class PyPlotWindow(QMainWindow):
             self.vb1.setXRange(min(bound.min() for bound in bounds), max(bound.max() for bound in bounds))
 
     def _autoBtnClicked(self):
-        self.fitX()
-        self.vb1.enableAutoRange(axis=pg.ViewBox.YAxis)
-        self.vb2.enableAutoRange(axis=pg.ViewBox.YAxis)
+        self.fitX() # fitX() calls vb1.setXRange(...), setXRange has disableAutoRange=True; so, we don't get the padding bug
+        self.vb2.enableAutoRange(axis=pg.ViewBox.YAxis) # vb1's autoRange is already called with pg's built-in autoBtnClicked
 
     def _updateResize(self):
         # aligns vb2 to vb1's borders upon instantiation and resizing
@@ -284,6 +283,8 @@ class PyPlotModel:
             return {'x_data': np.array([]), 'y_data': np.array([]), 'y_name': y_name}
         x_data = pd.to_datetime(df[time_col].str.replace('_', ' ')).dt.tz_localize('Europe/Berlin').astype('int64').to_numpy() / 1e9
         y_data = df[y_col].to_numpy()
+        valid_data_mask = np.isfinite(y_data) & (np.abs(y_data) < 1e12)
+        x_data, y_data = x_data[valid_data_mask], y_data[valid_data_mask]
         return {
             'x_data': x_data,
             'y_data': y_data,
@@ -454,7 +455,6 @@ class PyPlotController:
             self._model.refreshData(side, selected_item)
 
         self._view.updatePlot(self._model.data_dict)
-        self._view.fitX()
         print("Refreshsed")
 
     def _execLoadHistory(self, emitter, x_range): 
