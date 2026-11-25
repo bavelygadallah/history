@@ -271,25 +271,19 @@ class PyPlotModel:
                     }
 
     def _fetchData(self, path, y_name):
-        df = pd.read_csv(path, sep='\t', comment='#')
+        # X, Y and Z values are saved in .txt wrongly.
+        y_col = {"X": "Z", "Y": "X", "Z": "Y"}.get(y_name, y_name)
+        # only parse the time column and the one column we plot
+        df = pd.read_csv(path, sep='\t', comment='#', usecols=lambda c: c in ('ShotTime', 'Shot', y_col))   # make usecols=callable 
+        # instead of a list so we can put possible names not necessarily in csv (e.g. 'Shot')
+
         # Handle 2019 legacy files where 'ShotTime' was named 'Shot'
         time_col = 'ShotTime' if 'ShotTime' in df.columns else 'Shot'
-        if time_col not in df.columns or y_name not in df.columns or pd.api.types.is_numeric_dtype(df[time_col]):
+        if time_col not in df.columns or y_col not in df.columns or pd.api.types.is_numeric_dtype(df[time_col]):
             # no usable timestamps (no time column, or only numbers like 20221122) -> treat like an empty file
             return {'x_data': np.array([]), 'y_data': np.array([]), 'y_name': y_name}
         x_data = pd.to_datetime(df[time_col].str.replace('_', ' ')).dt.tz_localize('Europe/Berlin').astype('int64').to_numpy() / 1e9
-
-        # X, Y and Z values are saved in .txt wrongly.
-        if y_name in ["X", "Y", "Z"]:
-            swapped_name = {
-                "X": "Z",
-                "Y": "X",
-                "Z": "Y"
-            }[y_name]
-            y_data = df[swapped_name].to_numpy()
-        else:
-            y_data = df[y_name].to_numpy()
-            
+        y_data = df[y_col].to_numpy()
         return {
             'x_data': x_data,
             'y_data': y_data,
