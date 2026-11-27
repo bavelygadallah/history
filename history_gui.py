@@ -2,8 +2,10 @@ import sys
 from pathlib import Path
 import pandas as pd
 import numpy as np
+import ctypes
 import pyqtgraph as pg
 
+from pyqtgraph.Qt import QtGui
 from pyqtgraph.Qt.QtCore import Qt
 from pyqtgraph.Qt.QtWidgets import (
     QApplication,
@@ -20,6 +22,11 @@ WINDOW_SIZE_X = 1000
 WINDOW_SIZE_Y = 600
 DIRECTORY = r"Y:\project\agkarsch\Electrons_Cala"
 # DIRECTORY = r"D:\My Drive\MSc\hiwi\history_gui"
+PROD_IMAGE = r"C:\tango-root\tangolib\tango-logos\production-png\history_gui.png"
+
+# Windows Icon
+myappid = 'lmucala.history'
+ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(myappid)
 
 # --- VIEW ---
 
@@ -531,6 +538,7 @@ class PyPlotController:
         
 def main():
     pyplotApp = QApplication([])
+    pyplotApp.setWindowIcon(QtGui.QIcon(PROD_IMAGE))
     pyplotWindow = PyPlotWindow()
     pyplotWindow.show()
     controller = PyPlotController(model=PyPlotModel(), view=pyplotWindow)   # saves to a variable for garbage collector
