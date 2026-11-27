@@ -6,7 +6,7 @@ import ctypes
 import pyqtgraph as pg
 
 from pyqtgraph.Qt import QtGui
-from pyqtgraph.Qt.QtCore import Qt
+from pyqtgraph.Qt.QtCore import Qt, QFileSystemWatcher
 from pyqtgraph.Qt.QtWidgets import (
     QApplication,
     QMainWindow,
@@ -108,12 +108,15 @@ class PyPlotWindow(QMainWindow):
 
         self.refresh_button = QPushButton("Refresh")
         self.print_button = QPushButton("Print")
+        self.live_button = QPushButton("▶  Play")
+        self.live_button.setCheckable(True)
         self.dropdown_left = QComboBox()
         self.dropdown_right = QComboBox()
 
         self._top_layout.addWidget(self.dropdown_left, 2)
         self._top_layout.addStretch(1)
         self._top_layout.addWidget(self.refresh_button, 1)
+        self._top_layout.addWidget(self.live_button, 1)
         self._top_layout.addWidget(self.print_button, 1)
         self._top_layout.addStretch(1)
         self._top_layout.addWidget(self.dropdown_right, 2)
@@ -303,6 +306,10 @@ class PyPlotModel:
         dir_name = sorted_dated_dirs[idx].name
         midnight_berlin = pd.to_datetime(dir_name, format="%Y%m%d").tz_localize("Europe/Berlin")
         return midnight_berlin.timestamp()
+
+    def getFilePath(self, selected_item):
+        "Used for QWatcher: watcher needs the file path as a string."
+        return str(self._data_sources[selected_item]['path'])
     
     def loadData(self, side, selected_item):
         self.data_dict[side] = None # clears data upon new loading: necessary so that 
@@ -386,6 +393,7 @@ class PyPlotController:
 
         self._load_history_connected = True
         self._view.setDropdownItems(self._model.dropdown_items)
+        self._watcher = QFileSystemWatcher()
         self._connectSignalsAndSlots()
 
     def _connectSignalsAndSlots(self):
@@ -394,9 +402,19 @@ class PyPlotController:
         self._view.dropdown_right.activated.connect(lambda : self._execLoadNew('right'))
         self._view.refresh_button.clicked.connect(self._execRefresh)
         self._view.print_button.clicked.connect(self._takeScreenshot)
+        self._view.live_button.toggled.connect(self._toggleLive)
+        self._watcher.fileChanged.connect(self._onFileChanged)
         self._view.plot_widget.sigXRangeChanged.connect(self._execLoadHistory)
+
+    def _toggleLive(self, live):
+        self._view.live_button.setText("❚❚  Pause" if live else "▶  Play")
+        self._view.refresh_button.setEnabled(not live)
+        self._updateWatchedFiles()  # should also run on pausing (outside if) bc it removes watched files
+        if live:
+            self._onFileChanged()
     
     def _execLoadNew(self, side):
+        self._updateWatchedFiles()
         selected_item = self._view.getSelectedItem(side)
 
         if selected_item in self._default_items:
@@ -436,6 +454,28 @@ class PyPlotController:
             if self._model.data_dict[s]:
                 self._isExhausted(is_at_end, s, self._model.data_dict[s]['min_x'])
 
+    def _updateWatchedFiles(self):
+        """Watch exactly the plotted files while live, nothing while paused."""
+        if self._watcher.files():
+            self._watcher.removePaths(self._watcher.files())
+        if self._view.live_button.isChecked():
+            paths = {self._model.getFilePath(item)
+                     for item in map(self._view.getSelectedItem, self._view.sides)
+                     if item not in self._default_items}
+            if paths:
+                self._watcher.addPaths(list(paths))
+
+    def _onFileChanged(self, path=None):
+        try:
+            self._execRefresh()
+        except Exception as e:
+            print(f"Live refresh failed: {e}")
+        if path and path not in self._watcher.files():
+            # If a watched file is deleted, renamed or replaced, Qt emits fileChanged one last time 
+            # and then drops that path from its list. If a new file later appears under the same name, 
+            # it isn't watched, and the plot silently stops updating. So, we need to add it manually
+            self._watcher.addPath(path)
+
     def _isExhausted(self, boolean, side, minimum):
         if boolean:
             self._view.lines[side].setValue(minimum)
@@ -462,7 +502,6 @@ class PyPlotController:
             self._model.refreshData(side, selected_item)
 
         self._view.updatePlot(self._model.data_dict)
-        print("Refreshsed")
 
     def _execLoadHistory(self, emitter, x_range): 
         # Ignore X-range changes caused by the "A" button, autoRange(), setData(), or window resizing
