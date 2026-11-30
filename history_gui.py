@@ -412,6 +412,28 @@ class PyPlotController:
         self._updateWatchedFiles()  # should also run on pausing (outside if) bc it removes watched files
         if live:
             self._onFileChanged()
+
+    def _updateWatchedFiles(self):
+            """Watch the plotted files while live, nothing while paused."""
+            if self._watcher.files():
+                self._watcher.removePaths(self._watcher.files())
+            if self._view.live_button.isChecked():
+                paths = {self._model.getFilePath(item)
+                         for item in map(self._view.getSelectedItem, self._view.sides)
+                         if item not in self._default_items}
+                if paths:
+                    self._watcher.addPaths(list(paths))
+    
+    def _onFileChanged(self, path=None):
+        try:
+            self._execRefresh()
+        except Exception as e:
+            print(f"Live refresh failed: {e}")
+        if path and path not in self._watcher.files():
+            # If a watched file is deleted, renamed or replaced, Qt emits fileChanged one last time 
+            # and then drops that path from its list. If a new file later appears under the same name, 
+            # it isn't watched, and the plot silently stops updating. So, we need to add it manually
+            self._watcher.addPath(path)
     
     def _execLoadNew(self, side):
         self._updateWatchedFiles()
@@ -453,28 +475,6 @@ class PyPlotController:
         for s in self._view.sides:
             if self._model.data_dict[s]:
                 self._isExhausted(is_at_end, s, self._model.data_dict[s]['min_x'])
-
-    def _updateWatchedFiles(self):
-        """Watch exactly the plotted files while live, nothing while paused."""
-        if self._watcher.files():
-            self._watcher.removePaths(self._watcher.files())
-        if self._view.live_button.isChecked():
-            paths = {self._model.getFilePath(item)
-                     for item in map(self._view.getSelectedItem, self._view.sides)
-                     if item not in self._default_items}
-            if paths:
-                self._watcher.addPaths(list(paths))
-
-    def _onFileChanged(self, path=None):
-        try:
-            self._execRefresh()
-        except Exception as e:
-            print(f"Live refresh failed: {e}")
-        if path and path not in self._watcher.files():
-            # If a watched file is deleted, renamed or replaced, Qt emits fileChanged one last time 
-            # and then drops that path from its list. If a new file later appears under the same name, 
-            # it isn't watched, and the plot silently stops updating. So, we need to add it manually
-            self._watcher.addPath(path)
 
     def _isExhausted(self, boolean, side, minimum):
         if boolean:
