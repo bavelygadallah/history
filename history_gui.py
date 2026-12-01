@@ -6,7 +6,7 @@ import ctypes
 import pyqtgraph as pg
 
 from pyqtgraph.Qt import QtGui
-from pyqtgraph.Qt.QtCore import Qt, QFileSystemWatcher
+from pyqtgraph.Qt.QtCore import Qt, QFileSystemWatcher, QTimer
 from pyqtgraph.Qt.QtWidgets import (
     QApplication,
     QMainWindow,
@@ -155,6 +155,8 @@ class PyPlotWindow(QMainWindow):
 
         self.p1 = self.plot_widget.plotItem
         self.vb1 = self.p1.vb
+        self.follow_x = False   # True after a fit ("A" or first load), refreshes keep fitting X until the user pans/zooms
+        self.vb1.sigXRangeChanged.connect(self._stopFollowX)
 
         self.p1.showAxis('right')
         self.p1.getAxis('right').setGrid(False)
@@ -203,6 +205,7 @@ class PyPlotWindow(QMainWindow):
         }
 
     def fitX(self):
+        self.follow_x = True
         # one-shot X fit to the union of both curves (vb2 follows via the X-link); Y auto-range modes untouched
         bounds = [curve.getOriginalDataset()[0] for curve in self.curves.values()]
         bounds = [bound for bound in bounds if bound is not None and len(bound)]
@@ -212,6 +215,10 @@ class PyPlotWindow(QMainWindow):
     def _autoBtnClicked(self):
         self.fitX() # fitX() calls vb1.setXRange(...), setXRange has disableAutoRange=True; so, we don't get the padding bug
         self.vb2.enableAutoRange(axis=pg.ViewBox.YAxis) # vb1's autoRange is already called with pg's built-in autoBtnClicked
+
+    def _stopFollowX(self, *args):
+        if self.vb1._is_user_interacting:
+            self.follow_x = False
 
     def _updateResize(self):
         # aligns vb2 to vb1's borders upon instantiation and resizing
@@ -266,6 +273,7 @@ class PyPlotModel:
             "X", "Y", "Z", "U", "V", "W"
         ]
         self.current_dir_idx = 0
+        self._checked_files = set()     # .txt files whose header was already read
         self._initializeDataSources()
         self.dropdown_items = sorted(self._data_sources.keys())
 
@@ -277,20 +285,19 @@ class PyPlotModel:
                 break
 
     def _scanDir(self, dated_dir):
-        known_paths = {source['path'] for source in self._data_sources.values()}
-        for file_path in dated_dir.rglob("*.txt"):
+        for file_path in dated_dir.glob("*/*.txt"):
+            if file_path in self._checked_files:
+                continue    # header already read once
             folder_name = file_path.parent.name
             file_name = file_path.stem
-
             today_path = sorted_dated_dirs[0] / folder_name / file_path.name
-            if today_path in known_paths:
-                continue  # Already in the dropdown; don't re-read its header on every refresh
 
             try:
                 df = pd.read_csv(file_path, sep='\t', comment='#', nrows=0)
-            except pd.errors.EmptyDataError:
-                continue  # File just created, header not written yet -> picked up on a later refresh
-
+            except (pd.errors.EmptyDataError, FileNotFoundError):
+                continue  # File just created or being recreated -> picked up on a later refresh
+            self._checked_files.add(file_path)
+            
             for y_name in self.possible_y_plots:
                 if y_name in df.columns:
                     item_name = f"{folder_name} - {file_name} - {y_name}"
@@ -311,8 +318,11 @@ class PyPlotModel:
         # X, Y and Z values are saved in .txt wrongly.
         y_col = {"X": "Z", "Y": "X", "Z": "Y"}.get(y_name, y_name)
         # only parse the time column and the one column we plot
-        df = pd.read_csv(path, sep='\t', comment='#', usecols=lambda c: c in ('ShotTime', 'Shot', y_col))   # make usecols=callable 
+        try:
+            df = pd.read_csv(path, sep='\t', comment='#', usecols=lambda c: c in ('ShotTime', 'Shot', y_col))   # make usecols=callable 
         # instead of a list so we can put possible names not necessarily in csv (e.g. 'Shot')
+        except (FileNotFoundError, pd.errors.EmptyDataError):
+            return {'x_data': np.array([]), 'y_data': np.array([]), 'y_name': y_name}
 
         # Handle 2019 legacy files where 'ShotTime' was named 'Shot'
         time_col = 'ShotTime' if 'ShotTime' in df.columns else 'Shot'
@@ -415,13 +425,13 @@ class PyPlotController:
     def __init__(self, model, view):
         self._model = model
         self._view = view
-
-        # selecting default item erases data
         self._default_items = ['-- Select/Remove Left Data --', '-- Select/Remove Right Data --']
-
         self._load_history_connected = True
         self._view.setDropdownItems(self._model.dropdown_items)
         self._watcher = QFileSystemWatcher()
+        self._retry_timer = QTimer(self._view)
+        self._retry_timer.setSingleShot(True)
+        self._retry_timer.setInterval(500)
         self._connectSignalsAndSlots()
 
     def _connectSignalsAndSlots(self):
@@ -433,35 +443,68 @@ class PyPlotController:
         self._view.live_button.toggled.connect(self._toggleLive)
         self._watcher.fileChanged.connect(self._onFileChanged)
         self._view.plot_widget.sigXRangeChanged.connect(self._execLoadHistory)
+        self._retry_timer.timeout.connect(lambda : self._onFileChanged(from_timer=True))
 
     def _toggleLive(self, live):
         self._view.live_button.setText("❚❚  Pause" if live else "▶  Play")
         self._view.refresh_button.setEnabled(not live)
+        if not live:
+            self._retry_timer.stop()
         self._updateWatchedFiles()  # should also run on pausing (outside if) bc it removes watched files
         if live:
             self._onFileChanged()
 
+    def _plottedPaths(self):
+        return {
+            self._model.getFilePath(item)
+            for item in map(self._view.getSelectedItem, self._view.sides)
+            if item not in self._default_items
+        }
+
     def _updateWatchedFiles(self):
-            """Watch the plotted files while live, nothing while paused."""
-            if self._watcher.files():
-                self._watcher.removePaths(self._watcher.files())
-            if self._view.live_button.isChecked():
-                paths = {self._model.getFilePath(item)
-                         for item in map(self._view.getSelectedItem, self._view.sides)
-                         if item not in self._default_items}
-                if paths:
-                    self._watcher.addPaths(list(paths))
-    
-    def _onFileChanged(self, path=None):
+        if self._watcher.files():
+            self._watcher.removePaths(self._watcher.files())
+        if self._view.live_button.isChecked():
+            plotted = self._plottedPaths()
+            existing = [p for p in plotted if Path(p).exists()] # You can be plotting older paths on startup
+            # and press play while that path never existed on te newest date, so a path must be checked to exist for it to be watched.
+            if existing:
+                self._watcher.addPaths(existing)
+            if plotted - set(self._watcher.files()):
+                # If Play is active and we select a device that doesn't have a file in today's folder yet, 
+                # _execLoadNew() calls _updateWatchedFiles(), which doesn't start _retry_timer — so Live won't 
+                # watch that device when today's first shot arrives, and we must specify it manually.
+                self._retry_timer.start()
+            else:
+                self._retry_timer.stop()
+        else:
+            self._retry_timer.stop()
+
+    def _onFileChanged(self, path=None, from_timer=False):
+        if not self._view.live_button.isChecked():  # possible late retry from QTimer is not wanted when unChecked
+            return
+
+        # If a watched file is deleted, renamed or replaced, Qt emits fileChanged one last time 
+        # and then drops that path from its list. If a new file later appears under the same name, 
+        # it isn't watched, and the plot silently stops updating. So, we need to add it manually
+        # because deletion and creation is what happens during archiving.
+        missing = self._plottedPaths() - set(self._watcher.files())
+        readded = [p for p in missing if Path(p).exists()]
+        if readded:
+            failed = set(self._watcher.addPaths(readded))
+            readded = [p for p in readded if p not in failed]
+        if self._plottedPaths() - set(self._watcher.files()):
+            self._retry_timer.start()
+        else:
+            self._retry_timer.stop()
+        if from_timer and not readded:
+            # skip refresh
+            return
+
         try:
             self._execRefresh()
         except Exception as e:
             print(f"Live refresh failed: {e}")
-        if path and path not in self._watcher.files():
-            # If a watched file is deleted, renamed or replaced, Qt emits fileChanged one last time 
-            # and then drops that path from its list. If a new file later appears under the same name, 
-            # it isn't watched, and the plot silently stops updating. So, we need to add it manually
-            self._watcher.addPath(path)
     
     def _execLoadNew(self, side):
         self._updateWatchedFiles()
@@ -522,6 +565,7 @@ class PyPlotController:
         
     def _execRefresh(self):
         if self._model.refreshDataSources():
+            # Helpful if initial plotting happened in a later date than the newest
             self._view.setDropdownItems(self._model.dropdown_items)
         for side in ['left', 'right']:
             selected_item = self._view.getSelectedItem(side)
@@ -532,6 +576,8 @@ class PyPlotController:
             self._model.refreshData(side, selected_item)
 
         self._view.updatePlot(self._model.data_dict)
+        if self._view.follow_x:
+            self._view.fitX()   # keep showing all data until the user pans/zooms
 
     def _execLoadHistory(self, emitter, x_range): 
         # Ignore X-range changes caused by the "A" button, autoRange(), setData(), or window resizing
