@@ -124,9 +124,14 @@ class PyPlotWindow(QMainWindow):
         self._generalLayout.addLayout(self._top_layout)
     
     def setDropdownItems(self, items):
+        left, right = self.dropdown_left.currentText(), self.dropdown_right.currentText()
+        self.dropdown_left.clear()
+        self.dropdown_right.clear()
         self.dropdown_left.addItems(["-- Select/Remove Left Data --"] + items)
         self.dropdown_right.addItems(["-- Select/Remove Right Data --"] + items)
-    
+        self.dropdown_left.setCurrentText(left)
+        self.dropdown_right.setCurrentText(right)
+
     def getSelectedItem(self, side):
         return self.dropdown_left.currentText() if side == 'left' else self.dropdown_right.currentText()
 
@@ -264,20 +269,43 @@ class PyPlotModel:
         self._initializeDataSources()
         self.dropdown_items = sorted(self._data_sources.keys())
 
-    def _initializeDataSources(self): 
-        for file_path in sorted_dated_dirs[0].rglob("*.txt"):
+    def _initializeDataSources(self):
+        # Today's date can exist before any shots -> take the list from the previous date
+        for dated_dir in sorted_dated_dirs:
+            self._scanDir(dated_dir)
+            if self._data_sources:
+                break
+
+    def _scanDir(self, dated_dir):
+        known_paths = {source['path'] for source in self._data_sources.values()}
+        for file_path in dated_dir.rglob("*.txt"):
             folder_name = file_path.parent.name
             file_name = file_path.stem
 
-            df = pd.read_csv(file_path, sep='\t', comment='#', nrows=0)
+            today_path = sorted_dated_dirs[0] / folder_name / file_path.name
+            if today_path in known_paths:
+                continue  # Already in the dropdown; don't re-read its header on every refresh
+
+            try:
+                df = pd.read_csv(file_path, sep='\t', comment='#', nrows=0)
+            except pd.errors.EmptyDataError:
+                continue  # File just created, header not written yet -> picked up on a later refresh
 
             for y_name in self.possible_y_plots:
                 if y_name in df.columns:
                     item_name = f"{folder_name} - {file_name} - {y_name}"
                     self._data_sources[item_name] = {
-                        'path': file_path,
+                        # Always today's folder (refresh/live read this), even if the file doesn't exist yet
+                        'path': today_path,
                         'y_name': y_name
                     }
+
+    def refreshDataSources(self):
+        """Rescans the newest folder for newly recorded devices. Returns True if the dropdown list changed."""
+        n_before = len(self._data_sources)
+        self._scanDir(sorted_dated_dirs[0])
+        self.dropdown_items = sorted(self._data_sources.keys())
+        return len(self._data_sources) > n_before
 
     def _fetchData(self, path, y_name):
         # X, Y and Z values are saved in .txt wrongly.
@@ -493,6 +521,8 @@ class PyPlotController:
         return boolean
         
     def _execRefresh(self):
+        if self._model.refreshDataSources():
+            self._view.setDropdownItems(self._model.dropdown_items)
         for side in ['left', 'right']:
             selected_item = self._view.getSelectedItem(side)
             
