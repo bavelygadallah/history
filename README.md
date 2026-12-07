@@ -2,7 +2,7 @@
 A PyQt5 application for visualizing, as well as runtime analyzing, historical device data. 
 
 ## Preview
-![Image](assets/preview.jpeg)
+![Image](assets/preview.png)
 
 ## Requirements
 * pyqtgraph
