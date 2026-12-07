@@ -28,7 +28,7 @@ history_gui/
 ├── README.md            # This file
 ├── history_gui.bat      # Windows launcher
 └── assets/
-    ├── preview.jpeg     # Screenshot
+    ├── preview.png      # Screenshot
     ├── source.jpg       # Original source image for the logo
     ├── hisory_gui.png   # 512x512 production logo
     └── history_gui.ico  # Taskbar icon file
